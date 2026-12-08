@@ -83,7 +83,7 @@ void rssiStats(unsigned long ms, float &floorDb, float &peakDb, int &above, int 
   }
   // floor = 20th percentile (rough, via partial sort)
   float tmp[200];
-  int step = max(1, total / 200), m = 0;
+  int step = total / 200 > 1 ? total / 200 : 1, m = 0;
   for (int i = 0; i < total && m < 200; i += step) tmp[m++] = s[i];
   for (int i = 1; i < m; i++) { float k = tmp[i]; int j = i - 1; while (j >= 0 && tmp[j] > k) { tmp[j + 1] = tmp[j]; j--; } tmp[j + 1] = k; }
   floorDb = m ? tmp[m / 5] : -120;
