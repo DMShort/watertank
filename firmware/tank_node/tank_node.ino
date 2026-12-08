@@ -428,6 +428,7 @@ void printHelp() {
   Serial.println("  RADIO POWER <dBm>    - transmit power 2-20 dBm (default 17)");
   Serial.println("  RADIO FORMAT COMPACT|FULL - E22 message: 9 bytes (default) or 17 bytes");
   Serial.println("  RADIO RAW <hex>      - test: send these exact bytes on the air");
+  Serial.println("  RADIO SWEEP          - test: send with every sync word/preamble/LDRO (5 min)");
   Serial.println("  ID                 - identify (used by the Windows tank tool)");
   Serial.println("  RADIO SET FREQ <mhz> - set LoRa frequency and restart");
   Serial.println("  RADIO SET SF <7-12>  - set spreading factor and restart");
@@ -511,6 +512,29 @@ void handleSerialCommands() {
         }
         if (!ok || !radioOk) Serial.println(radioOk ? "@ERR give 1-64 bytes as hex" : "@ERR radio not working");
         else { int16_t st = radio.transmit(buf, n); Serial.printf("raw send of %u bytes: %s (%d)\n", (unsigned)n, st == RADIOLIB_ERR_NONE ? "OK" : "ERR", st); }
+      } else if (serialLine == "RADIO SWEEP") {
+        // test aid for the E22 link: sends a 9-byte reading with every sync
+        // word, two preamble lengths and LDRO on/off. Each message carries
+        // seq = sync word and temp byte = variant, so the receiver shows
+        // which combination got through. Takes about 5 minutes.
+        if (!radioOk || radioMode != MODE_E22) { Serial.println("@ERR needs the radio in E22 mode"); }
+        else {
+          const uint16_t pres[2] = {32, 8};
+          for (int v = 0; v < 4; v++) {
+            uint16_t pre = pres[v / 2]; bool ldro = (v % 2 == 0);
+            radio.setPreambleLength(pre); radio.forceLDRO(ldro);
+            Serial.printf("sweep variant %d: preamble %u, LDRO %s\n", v, pre, ldro ? "on" : "off");
+            for (int sw = 0; sw < 256; sw++) {
+              radio.setSyncWord((uint8_t)sw);
+              uint8_t p[9] = {COMPACT_MAGIC, nodeId, (uint8_t)sw, 0, 0, 0, 0, 0, (uint8_t)v};
+              uint8_t f[17]; size_t n = e22Frame(p, 9, f);
+              radio.transmit(f, n);
+              delay(60);
+            }
+          }
+          radioStart();
+          Serial.println("sweep done");
+        }
       } else if (serialLine == "RADIO TX ON" || serialLine == "RADIO TX OFF") {
         txEnabled = (serialLine == "RADIO TX ON");
         prefs.putBool("txOn", txEnabled);
