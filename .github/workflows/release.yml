@@ -134,9 +134,14 @@ jobs:
       - name: Build Watershed Tank Tool
         if: env.SKIP != '1'
         working-directory: tools/WatershedTankTool/src
+        # Icon, publisher/version details and a manifest go into the exe, and
+        # symbols are kept (no -s -w): bare, stripped Go exes are a common
+        # Microsoft Defender false positive.
         run: |
+          sudo apt-get install -y -q binutils-mingw-w64-x86-64 >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q binutils-mingw-w64-x86-64 >/dev/null; }
+          ../winres/make_syso.sh "${VERSION}" rsrc_windows_amd64.syso
           GOOS=windows GOARCH=amd64 go build -trimpath \
-            -ldflags "-s -w -H windowsgui -X main.appVersion=${VERSION} -X main.updateRepo=${GITHUB_REPOSITORY}" \
+            -ldflags "-H windowsgui -X main.appVersion=${VERSION} -X main.updateRepo=${GITHUB_REPOSITORY}" \
             -o "$GITHUB_WORKSPACE/dist/WatershedTankTool.exe" .
 
       # ---------- esptool (official Espressif build) ----------

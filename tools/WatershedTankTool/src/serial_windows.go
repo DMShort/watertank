@@ -325,19 +325,20 @@ func ensureShortcuts(a *App) {
 	dir := filepath.Join(base, "WatershedTankTool")
 	flag := filepath.Join(dir, "shortcuts.txt")
 	ico := iconFile()
-	marker := "v2|" + exe // bump when the shortcut itself changes (v2: icon)
+	marker := "v3|" + exe // bump when the shortcut itself changes (v3: written directly, no PowerShell)
 	if b, err := os.ReadFile(flag); err == nil && strings.TrimSpace(string(b)) == marker {
 		return // already done for this location (deleted ones stay deleted)
 	}
-	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-	script := `$ErrorActionPreference='Stop'; $w=New-Object -ComObject WScript.Shell; ` +
-		`foreach($d in @([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Programs'))){ ` +
-		`$s=$w.CreateShortcut((Join-Path $d 'Watershed Tank Tool.lnk')); $s.TargetPath=` + q(exe) + `; ` +
-		`$s.WorkingDirectory=` + q(filepath.Dir(exe)) + `; $s.IconLocation=` + q(ico+",0") + `; $s.Description='Set up, test and update the Watershed tank node'; $s.Save() }`
-	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
-	hideWindow(cmd)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		a.sysLine("couldn't create shortcuts: %v %s", err, strings.TrimSpace(string(out)))
+	n := 0
+	for _, d := range shortcutDirs() {
+		lnk := filepath.Join(d, "Watershed Tank Tool.lnk")
+		if err := writeShortcut(lnk, exe, filepath.Dir(exe), ico, "Set up, test and update the Watershed tank node"); err != nil {
+			a.sysLine("couldn't create shortcut %s: %v", lnk, err)
+			continue
+		}
+		n++
+	}
+	if n == 0 {
 		return
 	}
 	os.MkdirAll(dir, 0o755)
