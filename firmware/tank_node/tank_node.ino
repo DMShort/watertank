@@ -145,6 +145,7 @@ bool txEnabled = true;  // RADIO TX OFF for local tests with no base station
 // E22 = talk to the Pi's Ebyte E22 HAT (default); RAW = plain RadioLib LoRa
 enum RadioMode : uint8_t { MODE_E22 = 0, MODE_RAW = 1 };
 uint8_t radioMode;
+bool e22Compact = true;            // RADIO FORMAT COMPACT|FULL (FULL = "WS"+15 bytes)
 uint8_t e22Channel;          // 850.125 + channel MHz; 66 = 916.125
 int8_t  txPowerDbm;
 uint16_t txEverySec;         // how often to send over LoRa
@@ -284,6 +285,7 @@ void loadConfig() {
   tankWidthCm = prefs.getFloat("widthCm", DEFAULT_WIDTH_CM);
   txEnabled   = prefs.getBool("txOn", true);
   radioMode   = prefs.getUChar("radioMode", MODE_E22);
+  e22Compact  = prefs.getBool("e22Compact", true);
   e22Channel  = prefs.getUChar("e22Ch", DEFAULT_E22_CHANNEL);
   txPowerDbm  = (int8_t)prefs.getChar("txPower", DEFAULT_TX_POWER);
   txEverySec  = prefs.getUShort("txEvery", DEFAULT_TX_EVERY_S);
@@ -319,8 +321,36 @@ size_t e22Frame(const uint8_t* data, size_t n, uint8_t* out) {
   return 8 + n;
 }
 
+// Compact 9-byte reading for the E22 HAT. The HAT's on-air header was only
+// measured with 9-byte messages, so this keeps the frame in that proven shape:
+//   C9 node seq mmLo mmHi volLo volHi pct temp(x2, int8)
+const uint8_t COMPACT_MAGIC = 0xC9;
+
+size_t compactPayload(const TankPacket& p, uint8_t* o) {
+  uint32_t vol = p.volumeL == 0xFFFFFFFFUL ? 0xFFFF : (p.volumeL > 0xFFFE ? 0xFFFE : p.volumeL);
+  int t2 = (p.tempCx10 == -32768) ? -128 : (int)lroundf(p.tempCx10 / 5.0f);  // 0.5 C steps
+  if (t2 != -128) t2 = t2 < -127 ? -127 : (t2 > 127 ? 127 : t2);
+  o[0] = COMPACT_MAGIC; o[1] = p.nodeId; o[2] = (uint8_t)p.seq;
+  o[3] = p.levelMm & 0xFF; o[4] = p.levelMm >> 8;
+  o[5] = vol & 0xFF; o[6] = (vol >> 8) & 0xFF;
+  o[7] = p.levelPct; o[8] = (uint8_t)(int8_t)t2;
+  return 9;
+}
+
+static int hexNib(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
 // send one reading over LoRa in the current mode
 int16_t sendPacket(const TankPacket& pkt) {
+  if (radioMode == MODE_E22 && e22Compact) {
+    uint8_t payload[9], frame[8 + 9];
+    size_t n = e22Frame(payload, compactPayload(pkt, payload), frame);
+    return radio.transmit(frame, n);
+  }
   if (radioMode == MODE_E22) {
     uint8_t payload[2 + sizeof(TankPacket)];
     payload[0] = PAYLOAD_MAGIC0; payload[1] = PAYLOAD_MAGIC1;
@@ -396,6 +426,8 @@ void printHelp() {
   Serial.println("  RADIO MODE E22|RAW   - E22 = talk to the Pi's E22 HAT (default), RAW = RADIO SET settings");
   Serial.println("  RADIO CHANNEL <n>    - E22 channel, 850.125 + n MHz (66 = 916.125; AU band is 65-77)");
   Serial.println("  RADIO POWER <dBm>    - transmit power 2-20 dBm (default 17)");
+  Serial.println("  RADIO FORMAT COMPACT|FULL - E22 message: 9 bytes (default) or 17 bytes");
+  Serial.println("  RADIO RAW <hex>      - test: send these exact bytes on the air");
   Serial.println("  ID                 - identify (used by the Windows tank tool)");
   Serial.println("  RADIO SET FREQ <mhz> - set LoRa frequency and restart");
   Serial.println("  RADIO SET SF <7-12>  - set spreading factor and restart");
@@ -465,6 +497,20 @@ void handleSerialCommands() {
         int v = serialLine.substring(12).toInt();
         if (v < 2 || v > 20) Serial.println("@ERR power must be 2-20 dBm");
         else { txPowerDbm = v; prefs.putChar("txPower", txPowerDbm); radioStart(); printConfig(); }
+      } else if (serialLine == "RADIO FORMAT COMPACT" || serialLine == "RADIO FORMAT FULL") {
+        e22Compact = (serialLine == "RADIO FORMAT COMPACT");
+        prefs.putBool("e22Compact", e22Compact);
+        Serial.printf("E22 message format: %s\n", e22Compact ? "COMPACT (9 bytes)" : "FULL (17 bytes)");
+      } else if (serialLine.startsWith("RADIO RAW ")) {
+        // test aid: put these exact bytes on the air, e.g. RADIO RAW 2C42EF4E00000009...
+        String h = serialLine.substring(10); h.replace(" ", "");
+        uint8_t buf[64]; size_t n = 0; bool ok = (h.length() % 2 == 0) && h.length() > 0 && h.length() <= 128;
+        for (size_t i = 0; ok && i < h.length(); i += 2) {
+          int a = hexNib(h.c_str()[i]), b = hexNib(h.c_str()[i + 1]);
+          if (a < 0 || b < 0) ok = false; else buf[n++] = (uint8_t)(a * 16 + b);
+        }
+        if (!ok || !radioOk) Serial.println(radioOk ? "@ERR give 1-64 bytes as hex" : "@ERR radio not working");
+        else { int16_t st = radio.transmit(buf, n); Serial.printf("raw send of %u bytes: %s (%d)\n", (unsigned)n, st == RADIOLIB_ERR_NONE ? "OK" : "ERR", st); }
       } else if (serialLine == "RADIO TX ON" || serialLine == "RADIO TX OFF") {
         txEnabled = (serialLine == "RADIO TX ON");
         prefs.putBool("txOn", txEnabled);

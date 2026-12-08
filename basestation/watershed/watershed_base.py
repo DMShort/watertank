@@ -173,8 +173,31 @@ class Hat:
 STATS = {"packets": 0, "bad": 0, "started": time.time(), "last_rx": None}
 
 
+COMPACT_MAGIC = 0xC9   # 9-byte reading: C9 node seq mm(2) litres(2) pct temp*2
+
+
+def decode_compact(chunk, rssi_on):
+    node, seq = chunk[1], chunk[2]
+    mm = chunk[3] | chunk[4] << 8
+    vol = chunk[5] | chunk[6] << 8
+    pct, t2 = chunk[7], struct.unpack("b", chunk[8:9])[0]
+    rssi = -(256 - chunk[9]) if rssi_on and len(chunk) >= 10 else None
+    if not 1 <= node <= 255:
+        return []
+    return [{
+        "node": node, "seq": seq,
+        "level_pct": None if pct == 255 else pct,
+        "level_mm": None if mm == 0xFFFF else mm,
+        "volume_l": None if vol == 0xFFFF else vol,
+        "temp_c": None if t2 == -128 else t2 / 2.0,
+        "batt_mv": 0, "rssi": rssi,
+    }]
+
+
 def decode(chunk, rssi_on):
     """Pull tank packets out of one burst from the HAT's serial port."""
+    if len(chunk) in (9, 10) and chunk[0] == COMPACT_MAGIC:
+        return decode_compact(chunk, rssi_on)
     out = []
     i = chunk.find(MAGIC)
     while i >= 0 and len(chunk) - i >= 2 + PKT.size:
