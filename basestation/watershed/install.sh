@@ -57,8 +57,26 @@ if [ -n "$TZ_WANTED" ] && [ "$(timedatectl show -p Timezone --value 2>/dev/null)
 fi
 
 # ---- the Pi's own desktop: Watershed app (menu + desktop icon), full screen at login ----
+# Is there a desktop? (Raspberry Pi OS "Lite" has none)
+HAS_DESKTOP=0
+for p in labwc wayfire lxsession pcmanfm lightdm; do command -v "$p" >/dev/null 2>&1 && HAS_DESKTOP=1; done
+[ -d /usr/share/xsessions ] || [ -d /usr/share/wayland-sessions ] || [ -d /etc/xdg/labwc ] && HAS_DESKTOP=1
+if [ "$HAS_DESKTOP" = 0 ] && [ "${WATERSHED_INSTALL_DESKTOP:-0}" = 1 ]; then
+  echo "installing the Raspberry Pi desktop (large download - this can take 20-40 minutes)..."
+  apt-get update -q
+  # trixie: rpd-* packages; bookworm and older: raspberrypi-ui-mods
+  apt-get install -y rpd-wayland-core rpd-theme rpd-preferences || apt-get install -y raspberrypi-ui-mods || true
+  NEED_REBOOT=1
+  HAS_DESKTOP=1
+fi
 BROWSER=$(command -v chromium || command -v chromium-browser || true)
-if [ -n "$BROWSER" ] && [ -d /usr/share/xsessions -o -d /usr/share/wayland-sessions ]; then
+if [ "$HAS_DESKTOP" = 1 ] && [ -z "$BROWSER" ]; then
+  echo "installing the Chromium browser (used for the Watershed window)..."
+  apt-get install -y chromium 2>/dev/null || { apt-get update -q && apt-get install -y chromium; } || apt-get install -y chromium-browser || true
+  BROWSER=$(command -v chromium || command -v chromium-browser || true)
+fi
+echo "desktop: $([ "$HAS_DESKTOP" = 1 ] && echo yes || echo no), browser: ${BROWSER:-none}"
+if [ "$HAS_DESKTOP" = 1 ] && [ -n "$BROWSER" ]; then
   APP=/opt/watershed/watershed-app
   # app launcher: shows in the menu (Accessories) and on the desktop
   cat > /usr/share/applications/watershed.desktop <<EOF
@@ -129,7 +147,13 @@ EOF
     echo "opened Watershed full screen on the Pi's screen"
   fi
 else
-  echo "no desktop/Chromium found - skipping the desktop app (the web dashboard still works)"
+  if [ "$HAS_DESKTOP" = 0 ]; then
+    echo "!! This Pi has no desktop installed (Raspberry Pi OS Lite), so there's nowhere to put the app."
+    echo "!! The web dashboard still works from any phone or PC. To add the desktop and the app, run:"
+    echo "!!    sudo WATERSHED_INSTALL_DESKTOP=1 bash ~/watershed/install.sh"
+  else
+    echo "!! Couldn't install the Chromium browser, so the desktop app was skipped. Check the Pi's internet connection and run this again."
+  fi
 fi
 
 sleep 2
@@ -137,5 +161,6 @@ systemctl --no-pager --lines=8 status watershed.service || true
 IP=$(hostname -I | awk '{print $1}')
 echo
 echo "== done =="
+[ "${NEED_REBOOT:-0}" = 1 ] && echo ">> Desktop installed: reboot the Pi now (sudo reboot) and it will start on the Watershed screen."
 echo "Dashboard:  http://$IP:8080   or   http://$(hostname).local:8080"
 echo "On the Pi: Alt+F4 leaves full screen; the Watershed icon (desktop, or menu > Accessories) opens it in a window."
