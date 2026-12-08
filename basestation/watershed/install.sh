@@ -2,8 +2,8 @@
 # Watershed base station installer - run on the Pi with:  sudo bash install.sh
 #  - installs the service to /opt/watershed (starts on boot, restarts if it stops)
 #  - keeps data in /var/lib/watershed (history database + config.json)
-#  - shows the dashboard full-screen on the Pi's desktop at login (kiosk)
-#  - adds a "Watershed" icon to the desktop
+#  - adds a "Watershed" app to the Pi's desktop and menu (opens in its own window)
+#  - opens it full screen on the Pi's screen at login (always-on display)
 # Safe to run again to update.
 set -e
 [ "$(id -u)" = 0 ] || { echo "Run with sudo:  sudo bash install.sh"; exit 1; }
@@ -17,7 +17,8 @@ echo "== Watershed base station install for user $USER_NAME =="
 pkill -f e22_tx.py 2>/dev/null || true
 
 install -d -m 755 /opt/watershed
-install -m 644 "$SRC/watershed_base.py" "$SRC/dashboard.html" /opt/watershed/
+install -m 644 "$SRC/watershed_base.py" "$SRC/dashboard.html" "$SRC/watershed.png" /opt/watershed/
+install -m 755 "$SRC/watershed-app" /opt/watershed/
 install -d -m 755 -o "$USER_NAME" -g "$USER_NAME" /var/lib/watershed
 echo "installed program to /opt/watershed, data in /var/lib/watershed"
 
@@ -55,18 +56,50 @@ if [ -n "$TZ_WANTED" ] && [ "$(timedatectl show -p Timezone --value 2>/dev/null)
   timedatectl set-timezone "$TZ_WANTED" && echo "time zone set to $TZ_WANTED"
 fi
 
-# ---- the Pi's own screen: full-screen dashboard at login ----
+# ---- the Pi's own desktop: Watershed app (menu + desktop icon), full screen at login ----
 BROWSER=$(command -v chromium || command -v chromium-browser || true)
 if [ -n "$BROWSER" ] && [ -d /usr/share/xsessions -o -d /usr/share/wayland-sessions ]; then
-  URL="http://localhost:8080/?kiosk=1"
-  LAUNCH="sh -c 'sleep 12; exec $BROWSER --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic --check-for-update-interval=31536000 \"$URL\"'"
+  APP=/opt/watershed/watershed-app
+  # app launcher: shows in the menu (Accessories) and on the desktop
+  cat > /usr/share/applications/watershed.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Watershed
+GenericName=Water tank monitor
+Comment=Water tank levels, history and base station settings
+Exec=$APP
+Icon=/opt/watershed/watershed.png
+Terminal=false
+Categories=Utility;
+StartupWMClass=Watershed
+Actions=fullscreen;
+
+[Desktop Action fullscreen]
+Name=Open full screen
+Exec=$APP --fullscreen
+EOF
+  chmod 644 /usr/share/applications/watershed.desktop
+  if [ -d "$USER_HOME/Desktop" ]; then
+    install -m 755 -o "$USER_NAME" -g "$USER_NAME" /usr/share/applications/watershed.desktop "$USER_HOME/Desktop/watershed.desktop"
+    sudo -u "$USER_NAME" gio set "$USER_HOME/Desktop/watershed.desktop" metadata::trusted true 2>/dev/null || true
+  fi
+  # double-clicking the desktop icon opens it straight away (no "Execute?" question)
+  LIBFM="$USER_HOME/.config/libfm/libfm.conf"
+  install -d -o "$USER_NAME" -g "$USER_NAME" "$USER_HOME/.config" "$USER_HOME/.config/libfm"
+  [ -f "$LIBFM" ] || printf '[config]\n' > "$LIBFM"
+  if grep -q '^quick_exec=' "$LIBFM"; then sed -i 's/^quick_exec=.*/quick_exec=1/' "$LIBFM"
+  elif grep -q '^\[config\]' "$LIBFM"; then sed -i '/^\[config\]/a quick_exec=1' "$LIBFM"
+  else printf '\n[config]\nquick_exec=1\n' >> "$LIBFM"; fi
+  chown "$USER_NAME:$USER_NAME" "$LIBFM"
+
+  # full screen on the Pi's screen at login
   AUTO="$USER_HOME/.config/autostart"
-  install -d -o "$USER_NAME" -g "$USER_NAME" "$USER_HOME/.config" "$AUTO"
+  install -d -o "$USER_NAME" -g "$USER_NAME" "$AUTO"
   cat > "$AUTO/watershed-kiosk.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Watershed dashboard (full screen)
-Exec=$LAUNCH
+Name=Watershed (full screen at login)
+Exec=$APP --fullscreen
 X-GNOME-Autostart-enabled=true
 EOF
   chown "$USER_NAME:$USER_NAME" "$AUTO/watershed-kiosk.desktop"
@@ -75,39 +108,28 @@ EOF
     LW="$USER_HOME/.config/labwc"
     install -d -o "$USER_NAME" -g "$USER_NAME" "$LW"
     touch "$LW/autostart"
-    grep -q "watershed" "$LW/autostart" || echo "$LAUNCH &  # watershed" >> "$LW/autostart"
+    sed -i '/# watershed$/d' "$LW/autostart"   # replace the line from older installs
+    echo "$APP --fullscreen &  # watershed" >> "$LW/autostart"
     chown "$USER_NAME:$USER_NAME" "$LW/autostart"
-  fi
-  # desktop icon to bring it back if it's closed
-  if [ -d "$USER_HOME/Desktop" ]; then
-    cat > "$USER_HOME/Desktop/watershed.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Watershed
-Comment=Water tank dashboard
-Exec=$BROWSER --app=$URL
-Icon=dialog-information
-Terminal=false
-EOF
-    chown "$USER_NAME:$USER_NAME" "$USER_HOME/Desktop/watershed.desktop"
-    chmod +x "$USER_HOME/Desktop/watershed.desktop"
   fi
   # log in to the desktop automatically and never blank the screen
   if command -v raspi-config >/dev/null; then
     raspi-config nonint do_boot_behaviour B4 >/dev/null 2>&1 && echo "desktop auto-login on"
     raspi-config nonint do_blanking 1 >/dev/null 2>&1 && echo "screen blanking off"
   fi
-  echo "full-screen dashboard set up for the Pi's desktop (starts at next login/reboot)"
-  # start it now too if a desktop session is running
+  echo "Watershed app added to the desktop and menu; opens full screen at login"
+  # open it now too if a desktop session is running (closing any older copy first)
   if pgrep -u "$USER_NAME" -x labwc >/dev/null || pgrep -u "$USER_NAME" -f wayfire >/dev/null || pgrep -u "$USER_NAME" -x lxsession >/dev/null; then
+    pkill -u "$USER_NAME" -f 'chromium.*localhost:8080' 2>/dev/null || true
+    sleep 1
     RUNTIME="/run/user/$(id -u "$USER_NAME")"
     WD=$(ls "$RUNTIME" 2>/dev/null | grep -m1 '^wayland-[0-9]$' || true)
-    sudo -u "$USER_NAME" XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY="$WD" DISPLAY=:0 \
-      nohup sh -c "sleep 3; exec $BROWSER --kiosk --noerrdialogs --disable-infobars --no-first-run --password-store=basic '$URL'" >/dev/null 2>&1 &
-    echo "opened the dashboard on the Pi's screen"
+    sudo -u "$USER_NAME" HOME="$USER_HOME" XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY="$WD" DISPLAY=:0 \
+      nohup "$APP" --fullscreen >/dev/null 2>&1 &
+    echo "opened Watershed full screen on the Pi's screen"
   fi
 else
-  echo "no desktop/Chromium found - skipping the on-screen dashboard (the web dashboard still works)"
+  echo "no desktop/Chromium found - skipping the desktop app (the web dashboard still works)"
 fi
 
 sleep 2
@@ -116,4 +138,4 @@ IP=$(hostname -I | awk '{print $1}')
 echo
 echo "== done =="
 echo "Dashboard:  http://$IP:8080   or   http://$(hostname).local:8080"
-echo "To leave full screen on the Pi: press Alt+F4 (the Watershed desktop icon reopens it)."
+echo "On the Pi: Alt+F4 leaves full screen; the Watershed icon (desktop, or menu > Accessories) opens it in a window."

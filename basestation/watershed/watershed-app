@@ -1,0 +1,21 @@
+#!/bin/bash
+# Opens the Watershed dashboard as its own app window on the Pi's desktop.
+#   watershed-app               normal window (settings and editing available)
+#   watershed-app --fullscreen  full screen for an always-on display (Alt+F4 closes)
+URL="http://localhost:8080/"
+BROWSER=$(command -v chromium || command -v chromium-browser)
+PROFILE="$HOME/.config/watershed-app"   # its own profile: separate from normal browsing
+
+# give the base station service time to start (e.g. straight after boot)
+for i in $(seq 1 30); do
+  python3 -c "import urllib.request; urllib.request.urlopen('$URL', timeout=1)" 2>/dev/null && break
+  sleep 1
+done
+
+COMMON=(--user-data-dir="$PROFILE" --class=Watershed --no-first-run --noerrdialogs
+        --disable-infobars --password-store=basic --check-for-update-interval=31536000)
+if [ "$1" = "--fullscreen" ]; then
+  exec "$BROWSER" "${COMMON[@]}" --kiosk "${URL}?kiosk=1"
+else
+  exec "$BROWSER" "${COMMON[@]}" --app="$URL" --window-size=1280,800
+fi

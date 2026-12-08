@@ -2,7 +2,7 @@
 
 Receives readings from the tank node(s) over LoRa, stores them, and shows a dashboard:
 
-- on the Pi's own screen (full-screen, starts automatically at login)
+- on the Pi's own desktop as the **Watershed** app: a desktop icon and a menu entry (menu > Accessories) that open it in its own window, and full screen automatically at login
 - on any phone/PC on the same Wi-Fi: `http://<pi-address>:8080/`
 
 ## Install / update
@@ -21,7 +21,7 @@ The installer:
 - copies the program to `/opt/watershed`
 - keeps data in `/var/lib/watershed` (`watershed.db`, `config.json`)
 - runs it as the `watershed` systemd service, which restarts it automatically
-- sets up the full-screen dashboard on the desktop, auto-login and no screen blanking
+- adds the Watershed app (desktop icon and menu entry), opens it full screen at login, and turns on auto-login and no screen blanking
 
 ## Handy commands (on the Pi)
 
@@ -31,7 +31,7 @@ journalctl -u watershed -f          # live log (each received packet)
 sudo systemctl restart watershed
 ```
 
-To leave the full-screen dashboard, press `Alt+F4`. To bring it back, use the **Watershed** icon on the desktop.
+To leave full screen, press `Alt+F4`. Double-click the **Watershed** desktop icon to open it in a normal window, where tank settings can be edited. Right-click the menu entry and choose "Open full screen" to go back to full screen.
 
 ## Settings
 

@@ -316,6 +316,8 @@ class Web(BaseHTTPRequestHandler):
         cfg, hat = self.server.cfg, self.server.hat
         if u.path in ("/", "/index.html"):
             return self.send(200, (HERE / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        if u.path in ("/icon.png", "/favicon.ico"):
+            return self.send(200, (HERE / "watershed.png").read_bytes(), "image/png")
         if u.path == "/api/state":
             return self.send(200, {
                 "version": VERSION, "now": time.time(), "nodes": node_state(cfg),
