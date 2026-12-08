@@ -1,0 +1,59 @@
+# Builds the one-off diagnostic sketches in diagnostics/ (e.g. e22_probe) and
+# attaches each .bin to the "diagnostics" PRE-release. The Watershed Tank Tool
+# only follows normal releases, so these never reach Dad's tool automatically.
+# Flash one with the tool: Firmware & updates > Flash a test build.
+name: Diagnostics
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "diagnostics/**"
+      - ".github/workflows/diagnostics.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+env:
+  FQBN: esp32:esp32:heltec_wifi_lora_32_V2
+  ESP32_CORE: "3.3.13"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install ESP32 core and libraries
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install "esp32:esp32@${ESP32_CORE}"
+          arduino-cli lib update-index
+          for lib in "RadioLib@7.8.1" "Adafruit SSD1306@2.5.17" "Adafruit GFX Library@1.13.0" \
+                     "Adafruit BusIO@1.17.4" "OneWire@2.3.8" "DallasTemperature@4.0.6"; do
+            arduino-cli lib install "$lib"
+          done
+      - name: Compile diagnostic sketches
+        run: |
+          mkdir -p dist
+          for d in diagnostics/*/; do
+            n=$(basename "$d")
+            [ -f "$d/$n.ino" ] || continue
+            arduino-cli compile --fqbn "$FQBN" --output-dir "build/$n" "$d"
+            cp "build/$n/$n.ino.bin" "dist/$n.bin"
+          done
+          ls -la dist
+      - name: Publish to the diagnostics pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Diagnostic firmware for the bench - NOT for normal use. Flash with the Watershed Tank Tool: Firmware & updates > Flash a test build. Reinstall the normal firmware afterwards with Install firmware. Built from $(git rev-parse --short HEAD)."
+          if gh release view diagnostics >/dev/null 2>&1; then
+            gh release upload diagnostics dist/*.bin --clobber
+            gh release edit diagnostics --notes "$NOTES" --prerelease
+          else
+            gh release create diagnostics dist/*.bin --prerelease --target "$GITHUB_SHA" --title "Diagnostics (bench tools)" --notes "$NOTES"
+          fi
