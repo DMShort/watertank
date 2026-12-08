@@ -16,6 +16,13 @@
  *   @R   {...}   one line per reading
  *   @ERR text    a command was rejected
  *
+ * v0.5 adds "E22 mode" (the default): transmits so the Pi's Waveshare SX1262
+ * LoRa HAT (Ebyte E22-900T22S) receives it - 916.125 MHz (channel 66),
+ * SF11, BW500, sync 0x14, LDRO on, 32-symbol preamble, and Ebyte's packet
+ * framing (see basestation/E22_PROTOCOL.md). Readings still update every
+ * 2 s on the screen/serial; LoRa sends every 60 s by default (RADIO TX EVERY).
+ * "RAW" mode keeps the old plain RadioLib settings (RADIO SET ...).
+ *
  * Board: Heltec WiFi LoRa 32 V2 (original ESP32 + SX1276).
  *
  * Sensor pin assignments match the Watershed wiring spec:
@@ -105,7 +112,7 @@ struct TankPacket {
 #pragma pack(pop)
 static_assert(sizeof(TankPacket) == 15, "TankPacket must be 15 bytes");
 
-#define FW_VERSION "0.3"
+#define FW_VERSION "0.5"
 
 // ---- per-node config, stored in flash (NVS) so one firmware image ----
 // ---- works for every tank - set once per node over serial, no reflash ----
@@ -133,6 +140,26 @@ const float DEFAULT_LEN_CM   = 300.0;
 const float DEFAULT_WIDTH_CM = 100.0;
 
 bool txEnabled = true;  // RADIO TX OFF for local tests with no base station
+
+// ---- radio mode ----
+// E22 = talk to the Pi's Ebyte E22 HAT (default); RAW = plain RadioLib LoRa
+enum RadioMode : uint8_t { MODE_E22 = 0, MODE_RAW = 1 };
+uint8_t radioMode;
+uint8_t e22Channel;          // 850.125 + channel MHz; 66 = 916.125
+int8_t  txPowerDbm;
+uint16_t txEverySec;         // how often to send over LoRa
+const uint8_t  DEFAULT_E22_CHANNEL = 66;
+const int8_t   DEFAULT_TX_POWER = 17;
+const uint16_t DEFAULT_TX_EVERY_S = 60;
+unsigned long lastTx = 0;
+bool txNow = true;           // send on the first reading after boot
+const char* lastTxResult = "NONE";
+
+// payload magic so the base station can pick tank packets out of the HAT's
+// serial stream ("WS")
+const uint8_t PAYLOAD_MAGIC0 = 0x57, PAYLOAD_MAGIC1 = 0x53;
+
+float e22FreqMhz() { return 850.125f + e22Channel; }
 
 String serialLine;
 
@@ -256,15 +283,67 @@ void loadConfig() {
   tankLenCm   = prefs.getFloat("lenCm", DEFAULT_LEN_CM);
   tankWidthCm = prefs.getFloat("widthCm", DEFAULT_WIDTH_CM);
   txEnabled   = prefs.getBool("txOn", true);
+  radioMode   = prefs.getUChar("radioMode", MODE_E22);
+  e22Channel  = prefs.getUChar("e22Ch", DEFAULT_E22_CHANNEL);
+  txPowerDbm  = (int8_t)prefs.getChar("txPower", DEFAULT_TX_POWER);
+  txEverySec  = prefs.getUShort("txEvery", DEFAULT_TX_EVERY_S);
+}
+
+// start the radio for the current mode; returns true if OK
+bool radioStart() {
+  int16_t st;
+  if (radioMode == MODE_E22) {
+    // freq, bw, sf, cr(4/5), sync, power, preamble
+    st = radio.begin(e22FreqMhz(), 500.0, 11, 5, 0x14, txPowerDbm, 32);
+    if (st == RADIOLIB_ERR_NONE) st = radio.forceLDRO(true);
+  } else {
+    st = radio.begin(loraFreqMhz, loraBw, loraSf, loraCr);
+    if (st == RADIOLIB_ERR_NONE) st = radio.setOutputPower(txPowerDbm);
+  }
+  radioOk = (st == RADIOLIB_ERR_NONE);
+  Serial.printf("LoRa radio %s: mode %s, %.3f MHz, power %d dBm, code %d\n", radioOk ? "OK" : "FAILED",
+                radioMode == MODE_E22 ? "E22" : "RAW", radioMode == MODE_E22 ? e22FreqMhz() : loraFreqMhz,
+                txPowerDbm, st);
+  return radioOk;
+}
+
+// Ebyte E22 air frame: 2C <channel> X Y 00 00 00 <len> then data XOR 0x12,
+// Y = XOR(data) ^ 0x01, X = Y ^ 0xA1 (measured - basestation/E22_PROTOCOL.md)
+size_t e22Frame(const uint8_t* data, size_t n, uint8_t* out) {
+  uint8_t x = 0;
+  for (size_t i = 0; i < n; i++) x ^= data[i];
+  uint8_t y = x ^ 0x01;
+  out[0] = 0x2C; out[1] = e22Channel; out[2] = y ^ 0xA1; out[3] = y;
+  out[4] = 0x00; out[5] = 0x00; out[6] = 0x00; out[7] = (uint8_t)n;
+  for (size_t i = 0; i < n; i++) out[8 + i] = data[i] ^ 0x12;
+  return 8 + n;
+}
+
+// send one reading over LoRa in the current mode
+int16_t sendPacket(const TankPacket& pkt) {
+  if (radioMode == MODE_E22) {
+    uint8_t payload[2 + sizeof(TankPacket)];
+    payload[0] = PAYLOAD_MAGIC0; payload[1] = PAYLOAD_MAGIC1;
+    memcpy(payload + 2, &pkt, sizeof(pkt));
+    uint8_t frame[8 + sizeof(payload)];
+    size_t n = e22Frame(payload, sizeof(payload), frame);
+    return radio.transmit(frame, n);
+  }
+  return radio.transmit((uint8_t*)&pkt, sizeof(pkt));
 }
 
 void printConfigJson() {
   Serial.printf("@CFG {\"node_id\":%u,\"shape\":\"%s\",\"diam_cm\":%.1f,\"len_cm\":%.1f,"
                 "\"width_cm\":%.1f,\"empty_cm\":%.1f,\"full_cm\":%.1f,\"capacity_l\":%.0f,"
-                "\"freq_mhz\":%.3f,\"sf\":%u,\"bw\":%.1f,\"cr\":%u,\"tx_on\":%s,\"radio_ok\":%s}\n",
+                "\"freq_mhz\":%.3f,\"sf\":%u,\"bw\":%.1f,\"cr\":%u,\"tx_on\":%s,\"radio_ok\":%s,"
+                "\"radio_mode\":\"%s\",\"e22_channel\":%u,\"tx_power\":%d,\"tx_every_s\":%u}\n",
                 nodeId, shapeName(tankShape), tankDiamCm, tankLenCm, tankWidthCm,
-                calEmptyCm, calFullCm, capacityL(), loraFreqMhz, loraSf, loraBw, loraCr,
-                txEnabled ? "true" : "false", radioOk ? "true" : "false");
+                calEmptyCm, calFullCm, capacityL(),
+                radioMode == MODE_E22 ? e22FreqMhz() : loraFreqMhz,
+                radioMode == MODE_E22 ? 11 : loraSf, radioMode == MODE_E22 ? 500.0f : loraBw,
+                radioMode == MODE_E22 ? 5 : loraCr,
+                txEnabled ? "true" : "false", radioOk ? "true" : "false",
+                radioMode == MODE_E22 ? "E22" : "RAW", e22Channel, txPowerDbm, txEverySec);
 }
 
 void printConfig() {
@@ -310,6 +389,11 @@ void printHelp() {
   Serial.println("  TANK SET LEN <cm>    - inside length (HORIZ, RECT)");
   Serial.println("  TANK SET WIDTH <cm>  - inside width (RECT)");
   Serial.println("  RADIO TX ON|OFF      - enable/disable LoRa transmit (saved)");
+  Serial.println("  RADIO TX EVERY <s>   - send interval, 5-3600 s (default 60)");
+  Serial.println("  RADIO TX NOW         - send a reading straight away");
+  Serial.println("  RADIO MODE E22|RAW   - E22 = talk to the Pi's E22 HAT (default), RAW = RADIO SET settings");
+  Serial.println("  RADIO CHANNEL <n>    - E22 channel, 850.125 + n MHz (66 = 916.125; AU band is 65-77)");
+  Serial.println("  RADIO POWER <dBm>    - transmit power 2-20 dBm (default 17)");
   Serial.println("  ID                 - identify (used by the Windows tank tool)");
   Serial.println("  RADIO SET FREQ <mhz> - set LoRa frequency and restart");
   Serial.println("  RADIO SET SF <7-12>  - set spreading factor and restart");
@@ -359,6 +443,26 @@ void handleSerialCommands() {
         } else {
           tankWidthCm = v; prefs.putFloat("widthCm", v); printConfig();
         }
+      } else if (serialLine.startsWith("RADIO TX EVERY ")) {
+        int v = serialLine.substring(15).toInt();
+        if (v < 5 || v > 3600) Serial.println("@ERR send interval must be 5-3600 s");
+        else { txEverySec = v; prefs.putUShort("txEvery", txEverySec); printConfig(); }
+      } else if (serialLine == "RADIO TX NOW") {
+        txNow = true;
+        Serial.println("sending on the next reading");
+      } else if (serialLine == "RADIO MODE E22" || serialLine == "RADIO MODE RAW") {
+        radioMode = (serialLine == "RADIO MODE E22") ? MODE_E22 : MODE_RAW;
+        prefs.putUChar("radioMode", radioMode);
+        radioStart();
+        printConfig();
+      } else if (serialLine.startsWith("RADIO CHANNEL ")) {
+        int v = serialLine.substring(14).toInt();
+        if (v < 0 || v > 79) Serial.println("@ERR channel must be 0-79 (850.125-929.125 MHz)");
+        else { e22Channel = v; prefs.putUChar("e22Ch", e22Channel); radioStart(); printConfig(); }
+      } else if (serialLine.startsWith("RADIO POWER ")) {
+        int v = serialLine.substring(12).toInt();
+        if (v < 2 || v > 20) Serial.println("@ERR power must be 2-20 dBm");
+        else { txPowerDbm = v; prefs.putChar("txPower", txPowerDbm); radioStart(); printConfig(); }
       } else if (serialLine == "RADIO TX ON" || serialLine == "RADIO TX OFF") {
         txEnabled = (serialLine == "RADIO TX ON");
         prefs.putBool("txOn", txEnabled);
@@ -482,7 +586,7 @@ void runRadioSweep() {
     }
   }
   Serial.println("=== sweep done - restoring saved config ===");
-  radio.begin(loraFreqMhz, loraBw, loraSf, loraCr);
+  radioStart();
 }
 
 // Reverse-direction test: listen for anything at all across the same combo
@@ -526,7 +630,7 @@ void runRadioListen() {
     Serial.println(radio.getRSSI());
   }
   Serial.println("=== listen done - restoring saved config ===");
-  radio.begin(loraFreqMhz, loraBw, loraSf, loraCr);
+  radioStart();
 }
 
 void setup() {
@@ -563,23 +667,7 @@ void setup() {
   Serial.println(ds18b20.getDeviceCount());
 
   loraSPI.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_NSS);
-  int16_t radioState = radio.begin(loraFreqMhz, loraBw, loraSf, loraCr);
-  if (radioState == RADIOLIB_ERR_NONE) {
-    radioOk = true;
-    int16_t pwrState = radio.setOutputPower(20);
-    Serial.print("LoRa radio init OK  freq=");
-    Serial.print(loraFreqMhz, 3);
-    Serial.print("  sf=");
-    Serial.print(loraSf);
-    Serial.print("  bw=");
-    Serial.print(loraBw, 1);
-    Serial.print("  setOutputPower(20)=");
-    Serial.println(pwrState == RADIOLIB_ERR_NONE ? "OK" : String(pwrState));
-  } else {
-    radioOk = false;
-    Serial.print("LoRa radio init FAILED, code ");
-    Serial.println(radioState);
-  }
+  radioStart();
   // announce ourselves so the Windows tool can identify the port after a reset
   Serial.printf("@ID {\"fw\":\"watershed-node\",\"ver\":\"%s\",\"board\":\"heltec-v2\",\"node_id\":%u}\n",
                 FW_VERSION, nodeId);
@@ -612,16 +700,28 @@ void loop() {
   pkt.levelPct = (levelPct < 0) ? 255 : (uint8_t)(levelPct + 0.5f);
   pkt.tempCx10 = tempOk ? (int16_t)lroundf(tempC * 10) : -32768;
   pkt.battMv   = battMv;
-  pkt.seq      = txSeq++;
+  pkt.seq      = txSeq;
   pkt.levelMm  = (heightCm < 0) ? 0xFFFF : (uint16_t)lroundf(heightCm * 10);
   pkt.volumeL  = (volL < 0) ? 0xFFFFFFFFUL : (uint32_t)lroundf(volL);
 
+  bool due = txNow || (millis() - lastTx >= (unsigned long)txEverySec * 1000UL);
   if (!radioOk) {
     txResult = "NO_RADIO";
-  } else if (txEnabled) {
-    txState = radio.transmit((uint8_t*)&pkt, sizeof(pkt));
+  } else if (!txEnabled) {
+    txResult = "OFF";
+  } else if (due) {
+    txState = sendPacket(pkt);
+    txSeq++;
     txResult = (txState == RADIOLIB_ERR_NONE) ? "OK" : "ERR";
+    lastTxResult = txResult;
+    lastTx = millis();
+    txNow = false;
+  } else {
+    txResult = "WAIT";
   }
+  long txNextS = (!txEnabled || !radioOk) ? -1
+               : (long)txEverySec - (long)((millis() - lastTx) / 1000UL);
+  if (txNextS < 0 && txEnabled && radioOk) txNextS = 0;
 
   // ---- serial: human-readable line ----
   Serial.print("distance_cm=");
@@ -663,6 +763,12 @@ void loop() {
   Serial.print(ds18b20.getDeviceCount());
   Serial.print(",\"tx\":\"");
   Serial.print(txResult);
+  Serial.print("\",\"tx_next_s\":");
+  Serial.print(txNextS);
+  Serial.print(",\"tx_last\":\"");
+  Serial.print(lastTxResult);
+  Serial.print("\",\"radio_mode\":\"");
+  Serial.print(radioMode == MODE_E22 ? "E22" : "RAW");
   Serial.print("\",\"uptime_s\":");
   Serial.print(millis() / 1000);
   Serial.println("}");
@@ -694,7 +800,8 @@ void loop() {
   display.print("Supply ");
   display.print(battMv / 1000.0, 2);
   display.print("V  TX ");
-  display.println(txResult);
+  if (strcmp(txResult, "WAIT") == 0) { display.print(txNextS); display.println("s"); }
+  else display.println(txResult);
 
   display.setCursor(0, 56);
   display.print("h ");

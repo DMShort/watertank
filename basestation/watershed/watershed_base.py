@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""
+Watershed base station
+======================
+Runs on the Raspberry Pi with the Waveshare SX1262 LoRa HAT (Ebyte E22-900T22S).
+
+ - sets the HAT up to match the tank nodes (channel 66 = 916.125 MHz, "2.4k",
+   transparent mode, RSSI byte on) - see ../E22_PROTOCOL.md
+ - receives tank readings, decodes them and keeps the history in SQLite
+ - serves the dashboard on http://<pi>:8080 (and full-screen on the Pi's own
+   desktop, see install.sh)
+
+Standard library + pyserial + gpiozero only (both come with Raspberry Pi OS).
+"""
+import json
+import os
+import signal
+import sqlite3
+import struct
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+VERSION = "1.0"
+HERE = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("WATERSHED_DATA", "/var/lib/watershed"))
+CONFIG_PATH = DATA / "config.json"
+DB_PATH = DATA / "watershed.db"
+
+DEFAULT_CONFIG = {
+    "serial_port": "/dev/serial0",
+    "e22_channel": 66,          # 850.125 + 66 = 916.125 MHz
+    "e22_air_rate": 2,          # 2 = "2.4k" (what the nodes use)
+    "http_port": 8080,
+    "nodes": {},                # "1": {"name": "House tank", "low_pct": 20, "capacity_l": 0}
+}
+
+# ---- tank packet v2 (firmware tank_node.ino): "WS" + 15 bytes, little-endian
+MAGIC = b"WS"
+PKT = struct.Struct("<BBBhHHHI")   # node, type, level%, temp*10, batt mV, seq, level mm, volume L
+MSG_TYPE_READING_V2 = 0x02
+
+# ---- E22 registers (config mode M0=0, M1=1), Waveshare HAT pins
+M0_PIN, M1_PIN = 22, 27
+
+
+def log(msg):
+    line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
+    print(line, flush=True)
+    EVENTS.append((time.time(), msg))
+    del EVENTS[:-200]
+
+
+EVENTS = []
+
+
+# ---------------------------------------------------------------- config / db
+def load_config():
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    if CONFIG_PATH.exists():
+        try:
+            cfg.update(json.loads(CONFIG_PATH.read_text()))
+        except Exception as e:
+            log(f"config.json unreadable ({e}), using defaults")
+    return cfg
+
+
+def save_config(cfg):
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2))
+    tmp.replace(CONFIG_PATH)
+
+
+def db():
+    con = sqlite3.connect(DB_PATH, timeout=10)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def init_db():
+    DATA.mkdir(parents=True, exist_ok=True)
+    with db() as con:
+        con.execute("""CREATE TABLE IF NOT EXISTS readings(
+            ts REAL, node INTEGER, seq INTEGER, level_pct REAL, level_mm INTEGER,
+            volume_l INTEGER, temp_c REAL, batt_mv INTEGER, rssi INTEGER)""")
+        con.execute("CREATE INDEX IF NOT EXISTS readings_node_ts ON readings(node, ts)")
+
+
+# ---------------------------------------------------------------- the HAT
+class Hat:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.ok = False
+        self.regs = None
+        self.error = ""
+        self.ser = None
+        self.lock = threading.Lock()
+        try:
+            from gpiozero import OutputDevice
+            self.m0, self.m1 = OutputDevice(M0_PIN), OutputDevice(M1_PIN)
+        except Exception as e:
+            self.m0 = self.m1 = None
+            self.error = f"GPIO unavailable: {e}"
+
+    def mode(self, m0, m1):
+        if self.m0:
+            (self.m0.on() if m0 else self.m0.off())
+            (self.m1.on() if m1 else self.m1.off())
+        time.sleep(0.5)
+
+    def open(self):
+        import serial
+        self.ser = serial.Serial(self.cfg["serial_port"], 9600, timeout=0.05)
+
+    def read_regs(self):
+        self.ser.reset_input_buffer()
+        self.ser.write(bytes([0xC1, 0x00, 0x07]))
+        self.ser.flush()
+        time.sleep(0.3)
+        r = self.ser.read(64)
+        if len(r) >= 10 and r[0] == 0xC1:
+            return list(r[3:10])
+        raise RuntimeError(f"no config reply ({r.hex(' ') if r else 'nothing'}) - are the M0/M1 jumper caps removed?")
+
+    def configure(self):
+        """Match the nodes: channel, air rate, transparent mode, RSSI byte on."""
+        with self.lock:
+            try:
+                if not self.ser:
+                    self.open()
+                self.mode(0, 1)
+                reg = self.read_regs()
+                r0 = (reg[3] & 0xF8) | (self.cfg["e22_air_rate"] & 7)
+                r3 = (reg[6] & ~0x40) | 0x80        # transparent, RSSI byte after each packet
+                want = [r0, reg[4], self.cfg["e22_channel"] & 0xFF, r3 & 0xFF]
+                if want != reg[3:7]:
+                    self.ser.write(bytes([0xC0, 0x03, 0x04] + want))
+                    self.ser.flush()
+                    time.sleep(0.4)
+                    self.ser.read(64)
+                    reg = self.read_regs()
+                    log(f"HAT configured: channel {reg[5]} ({850.125 + reg[5]:.3f} MHz), regs {bytes(reg).hex(' ')}")
+                self.regs = reg
+                self.ok = True
+                self.error = ""
+            except Exception as e:
+                self.ok = False
+                self.error = str(e)
+                log(f"HAT setup failed: {e}")
+            finally:
+                try:
+                    self.mode(0, 0)
+                    if self.ser:
+                        self.ser.reset_input_buffer()
+                except Exception:
+                    pass
+
+    def status(self):
+        st = {"ok": self.ok, "error": self.error, "port": self.cfg["serial_port"]}
+        if self.regs:
+            ch = self.regs[5]
+            st.update(channel=ch, freq_mhz=round(850.125 + ch, 3),
+                      air_rate=["0.3k", "1.2k", "2.4k", "4.8k", "9.6k", "19.2k", "38.4k", "62.5k"][self.regs[3] & 7],
+                      rssi_byte=bool(self.regs[6] & 0x80), regs=bytes(self.regs).hex(" "))
+        return st
+
+
+# ---------------------------------------------------------------- receiving
+STATS = {"packets": 0, "bad": 0, "started": time.time(), "last_rx": None}
+
+
+def decode(chunk, rssi_on):
+    """Pull tank packets out of one burst from the HAT's serial port."""
+    out = []
+    i = chunk.find(MAGIC)
+    while i >= 0 and len(chunk) - i >= 2 + PKT.size:
+        body = chunk[i + 2:i + 2 + PKT.size]
+        node, mtype, lvl, t10, batt, seq, mm, vol = PKT.unpack(body)
+        rssi = None
+        end = i + 2 + PKT.size
+        if rssi_on and end < len(chunk):
+            rssi = -(256 - chunk[end])
+            end += 1
+        if mtype == MSG_TYPE_READING_V2 and 1 <= node <= 255:
+            out.append({
+                "node": node, "seq": seq,
+                "level_pct": None if lvl == 255 else lvl,
+                "level_mm": None if mm == 0xFFFF else mm,
+                "volume_l": None if vol == 0xFFFFFFFF else vol,
+                "temp_c": None if t10 == -32768 else t10 / 10.0,
+                "batt_mv": batt, "rssi": rssi,
+            })
+        else:
+            STATS["bad"] += 1
+        i = chunk.find(MAGIC, end)
+    return out
+
+
+def receiver(hat, cfg):
+    while True:
+        if not hat.ok:
+            time.sleep(10)
+            hat.configure()
+            continue
+        try:
+            buf = b""
+            last = time.time()
+            while True:
+                with hat.lock:
+                    data = hat.ser.read(256)
+                if data:
+                    buf += data
+                    last = time.time()
+                elif buf and time.time() - last > 0.08:  # gap = end of a packet
+                    handle(buf, hat)
+                    buf = b""
+                else:
+                    time.sleep(0.02)
+        except Exception as e:
+            log(f"serial error: {e} - retrying")
+            hat.ok = False
+            try:
+                hat.ser.close()
+            except Exception:
+                pass
+            hat.ser = None
+            time.sleep(3)
+
+
+def handle(chunk, hat):
+    rssi_on = bool(hat.regs and hat.regs[6] & 0x80)
+    pkts = decode(chunk, rssi_on)
+    if not pkts:
+        STATS["bad"] += 1
+        log(f"unrecognised data from HAT ({len(chunk)} bytes): {chunk[:40].hex(' ')}")
+        return
+    now = time.time()
+    with db() as con:
+        for p in pkts:
+            con.execute("INSERT INTO readings VALUES (?,?,?,?,?,?,?,?,?)",
+                        (now, p["node"], p["seq"], p["level_pct"], p["level_mm"], p["volume_l"],
+                         p["temp_c"], p["batt_mv"], p["rssi"]))
+            STATS["packets"] += 1
+            STATS["last_rx"] = now
+            t = "" if p['temp_c'] is None else f", {p['temp_c']} C"
+            b = f", {p['batt_mv']} mV" if p['batt_mv'] else ""
+            log(f"node {p['node']}: {p['level_pct']}% {p['volume_l']} L{t}{b}, "
+                f"seq {p['seq']}, RSSI {p['rssi']} dBm")
+
+
+# ---------------------------------------------------------------- web
+def node_state(cfg):
+    nodes = []
+    with db() as con:
+        ids = [r[0] for r in con.execute("SELECT DISTINCT node FROM readings ORDER BY node")]
+        for k in cfg["nodes"]:
+            if int(k) not in ids:
+                ids.append(int(k))
+        for n in sorted(ids):
+            last = con.execute("SELECT * FROM readings WHERE node=? ORDER BY ts DESC LIMIT 1", (n,)).fetchone()
+            day = con.execute("SELECT COUNT(*), MIN(seq), MAX(seq) FROM readings WHERE node=? AND ts>?",
+                              (n, time.time() - 86400)).fetchone()
+            first24 = con.execute("SELECT volume_l FROM readings WHERE node=? AND ts>? AND volume_l IS NOT NULL ORDER BY ts LIMIT 1",
+                                  (n, time.time() - 86400)).fetchone()
+            meta = cfg["nodes"].get(str(n), {})
+            item = {"node": n, "name": meta.get("name") or f"Tank {n}",
+                    "low_pct": meta.get("low_pct", 20), "capacity_l": meta.get("capacity_l") or 0}
+            if last:
+                item["last"] = dict(last)
+                if last["level_pct"] and last["volume_l"]:
+                    item["est_capacity_l"] = round(last["volume_l"] * 100 / last["level_pct"])
+                if first24 and first24[0] is not None and last["volume_l"] is not None:
+                    item["change_24h_l"] = last["volume_l"] - first24[0]
+            cnt, smin, smax = day
+            if cnt and smin is not None and smax is not None and smax >= smin:
+                expected = smax - smin + 1
+                item["received_24h"] = cnt
+                item["delivery_pct"] = round(100 * cnt / expected) if expected else None
+            nodes.append(item)
+    return nodes
+
+
+def history(node, hours):
+    since = time.time() - hours * 3600
+    with db() as con:
+        rows = con.execute("SELECT ts, level_pct, volume_l, temp_c, batt_mv, rssi FROM readings "
+                           "WHERE node=? AND ts>? ORDER BY ts", (node, since)).fetchall()
+    # thin to about 400 points
+    step = max(1, len(rows) // 400)
+    return [dict(r) for r in rows[::step]]
+
+
+class Web(BaseHTTPRequestHandler):
+    server_version = "Watershed/" + VERSION
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, body, ctype="application/json"):
+        if not isinstance(body, (bytes, bytearray)):
+            body = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        cfg, hat = self.server.cfg, self.server.hat
+        if u.path in ("/", "/index.html"):
+            return self.send(200, (HERE / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        if u.path == "/api/state":
+            return self.send(200, {
+                "version": VERSION, "now": time.time(), "nodes": node_state(cfg),
+                "hat": hat.status(), "stats": STATS,
+                "events": [{"ts": t, "msg": m} for t, m in EVENTS[-40:]],
+            })
+        if u.path == "/api/history":
+            try:
+                node = int(q.get("node", ["1"])[0])
+                hours = min(24 * 90, max(1, float(q.get("hours", ["24"])[0])))
+            except ValueError:
+                return self.send(400, {"error": "bad parameters"})
+            return self.send(200, history(node, hours))
+        self.send(404, {"error": "not found"})
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        cfg = self.server.cfg
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(min(n, 65536)) or b"{}")
+        except Exception:
+            return self.send(400, {"error": "bad JSON"})
+        if u.path.startswith("/api/node/"):
+            try:
+                node = int(u.path.rsplit("/", 1)[1])
+                assert 1 <= node <= 255
+            except Exception:
+                return self.send(400, {"error": "bad node"})
+            meta = cfg["nodes"].setdefault(str(node), {})
+            if "name" in body:
+                meta["name"] = str(body["name"])[:40].strip()
+            for key, lo, hi in (("low_pct", 0, 100), ("capacity_l", 0, 10_000_000)):
+                if key in body:
+                    try:
+                        v = float(body[key])
+                        assert lo <= v <= hi
+                        meta[key] = v
+                    except Exception:
+                        return self.send(400, {"error": f"{key} out of range"})
+            save_config(cfg)
+            return self.send(200, {"ok": True})
+        if u.path == "/api/hat/reconfigure":
+            self.server.hat.configure()
+            return self.send(200, self.server.hat.status())
+        self.send(404, {"error": "not found"})
+
+
+def main():
+    init_db()
+    cfg = load_config()
+    save_config(cfg)
+    log(f"Watershed base station {VERSION} starting, data in {DATA}")
+    hat = Hat(cfg)
+    hat.configure()
+    threading.Thread(target=receiver, args=(hat, cfg), daemon=True).start()
+    srv = ThreadingHTTPServer(("0.0.0.0", int(cfg["http_port"])), Web)
+    srv.cfg, srv.hat = cfg, hat
+    # SystemExit unwinds serve_forever cleanly (calling srv.shutdown() from this
+    # same thread would deadlock and keep the port busy)
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    log(f"dashboard on http://0.0.0.0:{cfg['http_port']}/")
+    try:
+        srv.serve_forever()
+    finally:
+        srv.server_close()
+        log("stopped")
+
+
+if __name__ == "__main__":
+    main()

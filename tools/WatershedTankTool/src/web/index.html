@@ -242,6 +242,10 @@
       <div class="capwarn" id="capWarn"></div>
 
       <label class="toggle"><input type="checkbox" id="iTx"> LoRa transmit on <span class="msg">(turn off for at-tank tests while there's no base station)</span></label>
+      <div class="row" style="margin-top:8px">
+        <label class="f">Send a reading to the base station every (seconds, 5–3600)<input id="iEvery" inputmode="numeric"></label>
+      </div>
+      <p class="hint" id="radioInfo"></p>
 
       <div class="actions">
         <button class="primary" id="btnApply">Save to node</button>
@@ -456,6 +460,8 @@ function fillForm(c){
   $("iDiam").value = c.diam_cm; $("iLen").value = c.len_cm; $("iWidth").value = c.width_cm;
   $("iNode").value = c.node_id; $("iEmpty").value = c.empty_cm; $("iFull").value = c.full_cm;
   $("iTx").checked = !!c.tx_on;
+  $("iEvery").value = c.tx_every_s || "";
+  $("radioInfo").textContent = c.radio_mode ? `Radio: ${c.radio_mode === "E22" ? "base station (E22 HAT) mode" : "raw LoRa mode"}, ${Number(c.freq_mhz).toFixed(3)} MHz, ${c.tx_power} dBm.` : "";
   dirty = false; $("setMsg").textContent = ""; $("setMsg").className = "msg";
   updateCap();
 }
@@ -519,7 +525,8 @@ function renderReading(){
   $("vDist").textContent = r.distance_cm == null ? "no echo" : fmt(r.distance_cm,1) + " cm";
   $("vTemp").textContent = r.temp_c == null ? "no sensor" : fmt(r.temp_c,1) + " °C";
   $("vSup").textContent = r.batt_mv == null ? "—" : fmt(r.batt_mv/1000,2) + " V";
-  $("vTx").textContent = {OK:"sent", OFF:"off", ERR:"error", NO_RADIO:"no radio"}[r.tx] || r.tx || "—";
+  $("vTx").textContent = r.tx === "WAIT" ? (r.tx_next_s >= 0 ? `next in ${r.tx_next_s}s` : "waiting")
+                      : ({OK:"sent", OFF:"off", ERR:"error", NO_RADIO:"no radio"}[r.tx] || r.tx || "—");
   drawTank(); drawChart();
 }
 function drawChart(){
@@ -637,10 +644,11 @@ function connectEvents(){
 
 // ---------- wiring ----------
 document.querySelectorAll(".shape").forEach(el => el.onclick = () => { setShape(el.dataset.s); markDirty(); });
-["iDiam","iLen","iWidth","iNode","iEmpty","iFull","iTx"].forEach(id => $(id).addEventListener("input", markDirty));
+["iDiam","iLen","iWidth","iNode","iEmpty","iFull","iTx","iEvery"].forEach(id => $(id).addEventListener("input", markDirty));
 $("iRated").addEventListener("input", updateCap);
 $("btnApply").onclick = async () => {
   const body = {shape, node_id: num("iNode"), empty_cm: num("iEmpty"), full_cm: num("iFull"), tx_on: $("iTx").checked};
+  if ($("iEvery").value.trim() !== "") body.tx_every_s = num("iEvery");
   if (shape !== "RECT") body.diam_cm = num("iDiam");
   if (shape !== "VERT") body.len_cm = num("iLen");
   if (shape === "RECT") body.width_cm = num("iWidth");

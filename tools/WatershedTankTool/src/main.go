@@ -988,6 +988,13 @@ func (a *App) routes() *http.ServeMux {
 				cmds = append(cmds, fmt.Sprintf("%s %.1f", d.cmd, v))
 			}
 		}
+		if v, ok := num(b, "tx_every_s"); ok {
+			if v < 5 || v > 3600 {
+				errOut(w, 400, "send interval must be 5-3600 seconds")
+				return
+			}
+			cmds = append(cmds, fmt.Sprintf("RADIO TX EVERY %d", int(v)))
+		}
 		if v, ok := b["tx_on"].(bool); ok {
 			if v {
 				cmds = append(cmds, "RADIO TX ON")

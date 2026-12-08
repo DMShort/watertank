@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watershed</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect x=%226%22 y=%223%22 width=%2220%22 height=%2226%22 rx=%224%22 fill=%22%23dbe9fa%22/%3E%3Crect x=%226%22 y=%2215%22 width=%2220%22 height=%2214%22 rx=%224%22 fill=%22%231f7ae0%22/%3E%3C/svg%3E">
+<style>
+  :root{
+    --bg:#0d1722; --panel:#142231; --panel2:#1a2c3f; --line:#253b52; --ink:#e8f0f7; --muted:#8ea3b8;
+    --water:#2b8af0; --water2:#5fb0ff; --ok:#3ccf7c; --warn:#f0a53c; --bad:#ef5a4f; --accent:#5fb0ff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,"Noto Sans",sans-serif}
+  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  header h1{margin:0;font-size:20px;font-weight:700;letter-spacing:.01em}
+  header .sub{color:var(--muted);font-size:13px}
+  header .sp{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:var(--panel2);font-size:13px;color:var(--muted)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+  .dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(60,207,124,.2)} .dot.bad{background:var(--bad)}
+  .clock{font-variant-numeric:tabular-nums;font-size:15px;color:var(--ink)}
+  main{padding:20px 22px 30px;max-width:1500px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+  .tanks{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:18px}
+  .tank{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;display:grid;grid-template-columns:120px 1fr;gap:18px;cursor:pointer;transition:border-color .2s}
+  .tank.sel{border-color:var(--accent)}
+  .tank.low{border-color:var(--warn)} .tank.crit{border-color:var(--bad)}
+  .tank .viz svg{width:100%;height:auto;display:block}
+  .tank h2{margin:0 0 2px;font-size:17px;font-weight:650;display:flex;align-items:center;gap:8px}
+  .tank h2 button{margin-left:auto}
+  .big{font-size:46px;font-weight:750;line-height:1.05;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .big small{font-size:20px;font-weight:600;color:var(--muted);margin-left:2px}
+  .litres{font-size:18px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+  .litres span{color:var(--muted);font-weight:500;font-size:14px}
+  .facts{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin-top:12px;font-size:13px;color:var(--muted)}
+  .facts b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+  .alert{margin-top:10px;font-size:13px;font-weight:600;padding:5px 9px;border-radius:7px;display:none}
+  .alert.on{display:block}
+  .alert.warn{background:rgba(240,165,60,.15);color:var(--warn)} .alert.bad{background:rgba(239,90,79,.15);color:var(--bad)}
+  .bars{display:inline-flex;gap:2px;align-items:flex-end;height:13px;vertical-align:-1px;margin-right:4px}
+  .bars i{width:4px;background:var(--line);border-radius:1px} .bars i.on{background:var(--ok)}
+  .empty{background:var(--panel);border:1px dashed var(--line);border-radius:16px;padding:40px;text-align:center;color:var(--muted)}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
+  .panel h3{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:650;display:flex;gap:10px;align-items:center}
+  .panel h3 .sp{flex:1}
+  .ranges button{background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+  .ranges button.on{color:var(--ink);border-color:var(--accent)}
+  canvas{width:100%;height:260px;display:block}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  @media (max-width:900px){.row2{grid-template-columns:1fr}}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  td{padding:5px 0;border-bottom:1px solid var(--line)} td:first-child{color:var(--muted);width:45%}
+  .events{font:12.5px/1.5 ui-monospace,Consolas,monospace;color:var(--muted);max-height:220px;overflow:auto;white-space:pre-wrap}
+  button{font:inherit;font-size:13px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);padding:6px 12px;cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#04213f;font-weight:650}
+  dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:20px;width:min(420px,92vw)}
+  dialog::backdrop{background:rgba(0,0,0,.55)}
+  dialog h4{margin:0 0 14px;font-size:17px}
+  dialog label{display:block;font-size:13px;color:var(--muted);margin-bottom:10px}
+  dialog input{display:block;width:100%;margin-top:4px;font:inherit;font-size:15px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+  dialog .act{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+  .hint{font-size:12px;color:var(--muted);margin:-4px 0 10px}
+  /* kiosk: the Pi's own screen */
+  body.kiosk header{padding:12px 26px}
+  body.kiosk .big{font-size:64px}
+  body.kiosk .tank{grid-template-columns:150px 1fr}
+  body.kiosk .edit, body.kiosk .events-panel{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>💧 Watershed</h1>
+  <span class="sub" id="subtitle">Water tank monitor</span>
+  <span class="sp"></span>
+  <span class="pill"><span class="dot" id="hatDot"></span><span id="hatText">Base station starting…</span></span>
+  <span class="clock" id="clock"></span>
+</header>
+<main>
+  <section class="tanks" id="tanks"><div class="empty">Waiting for the first reading from a tank…</div></section>
+
+  <section class="panel">
+    <h3><span id="chartTitle">History</span><span class="sp"></span>
+      <span class="ranges"><button data-h="24" class="on">24 h</button> <button data-h="168">7 days</button> <button data-h="720">30 days</button></span>
+    </h3>
+    <canvas id="chart" width="1400" height="520"></canvas>
+  </section>
+
+  <section class="row2">
+    <div class="panel">
+      <h3>Base station</h3>
+      <table id="base"></table>
+      <div style="margin-top:12px" class="edit"><button id="reconf">Re-apply LoRa HAT settings</button></div>
+    </div>
+    <div class="panel events-panel">
+      <h3>Activity</h3>
+      <div class="events" id="events"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <h4 id="dlgTitle">Tank settings</h4>
+  <label>Name<input id="dName" maxlength="40"></label>
+  <label>Low level warning at (%)<input id="dLow" inputmode="numeric"></label>
+  <p class="hint">The card turns amber below this level and red below half of it.</p>
+  <label>Rated capacity (L, optional)<input id="dCap" inputmode="numeric"></label>
+  <p class="hint">Only used for display. The node already calculates litres from its tank settings.</p>
+  <div class="act"><button id="dCancel">Cancel</button><button class="primary" id="dSave">Save</button></div>
+</dialog>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const kiosk = new URLSearchParams(location.search).has("kiosk");
+if (kiosk) document.body.classList.add("kiosk");
+let state = null, selected = null, hours = 24, editing = null;
+const fmt = (v, d = 0) => v === null || v === undefined || isNaN(v) ? "—" : Number(v).toLocaleString(undefined, {minimumFractionDigits: d, maximumFractionDigits: d});
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function ago(ts){
+  if (!ts) return "never";
+  const s = Math.max(0, Math.round(Date.now()/1000 - ts));
+  if (s < 60) return s + " s ago"; if (s < 3600) return Math.round(s/60) + " min ago";
+  if (s < 86400) return Math.round(s/3600) + " h ago"; return Math.round(s/86400) + " days ago";
+}
+function bars(rssi){
+  const n = rssi === null || rssi === undefined ? 0 : rssi > -70 ? 4 : rssi > -85 ? 3 : rssi > -100 ? 2 : rssi > -112 ? 1 : 0;
+  return `<span class="bars">${[4,7,10,13].map((h,i) => `<i style="height:${h}px" class="${i < n ? "on" : ""}"></i>`).join("")}</span>`;
+}
+function tankSvg(pct, cls){
+  const f = Math.max(0, Math.min(100, pct || 0)) / 100, H = 150, top = 14, h = H * f;
+  const col = cls === "crit" ? "#ef5a4f" : cls === "low" ? "#f0a53c" : "#2b8af0";
+  return `<svg viewBox="0 0 120 190">
+    <defs><clipPath id="c${Math.random().toString(36).slice(2)}"></clipPath></defs>
+    <ellipse cx="60" cy="${top}" rx="50" ry="9" fill="#1f3349"/>
+    <rect x="10" y="${top}" width="100" height="${H}" fill="#1f3349"/>
+    <rect x="10" y="${top + H - h}" width="100" height="${h}" fill="${col}" opacity=".9"/>
+    <ellipse cx="60" cy="${top + H - h}" rx="50" ry="9" fill="${col}" opacity="${f > 0.02 ? 1 : 0}" style="filter:brightness(1.25)"/>
+    <ellipse cx="60" cy="${top + H}" rx="50" ry="9" fill="${f > 0 ? col : "#1f3349"}"/>
+    <path d="M10 ${top} V${top + H} M110 ${top} V${top + H}" stroke="#4c6784" stroke-width="2"/>
+    <ellipse cx="60" cy="${top}" rx="50" ry="9" fill="none" stroke="#4c6784" stroke-width="2"/>
+    <path d="M10 ${top + H} A50 9 0 0 0 110 ${top + H}" fill="none" stroke="#4c6784" stroke-width="2"/>
+  </svg>`;
+}
+function render(){
+  const s = state; if (!s) return;
+  const hat = s.hat;
+  $("hatDot").className = "dot " + (hat.ok ? "ok" : "bad");
+  $("hatText").textContent = hat.ok ? `Receiving on ${fmt(hat.freq_mhz, 3)} MHz` : "LoRa HAT problem: " + (hat.error || "not set up");
+  const wrap = $("tanks");
+  if (!s.nodes.length){ wrap.innerHTML = `<div class="empty">Waiting for the first reading from a tank…<br><small>Tank nodes send every minute by default.</small></div>`; }
+  else {
+    if (selected === null || !s.nodes.some(n => n.node === selected)) selected = s.nodes[0].node;
+    wrap.innerHTML = s.nodes.map(n => {
+      const L = n.last || {};
+      const pct = L.level_pct, stale = !L.ts || (s.now - L.ts) > 15 * 60;
+      const cls = pct === null || pct === undefined ? "" : pct < n.low_pct / 2 ? "crit" : pct < n.low_pct ? "low" : "";
+      const cap = n.capacity_l || n.est_capacity_l;
+      const ch = n.change_24h_l;
+      let alert = "";
+      if (stale && L.ts) alert = `<div class="alert on bad">No reading for ${ago(L.ts).replace(" ago","")}. Check the tank node.</div>`;
+      else if (cls === "crit") alert = `<div class="alert on bad">Very low: under ${fmt(n.low_pct/2)}%</div>`;
+      else if (cls === "low") alert = `<div class="alert on warn">Low: under ${fmt(n.low_pct)}%</div>`;
+      else if (L.ts && pct === null) alert = `<div class="alert on warn">Sensor got no echo on the last reading</div>`;
+      return `<div class="tank ${cls} ${n.node === selected ? "sel" : ""}" data-node="${n.node}">
+        <div class="viz">${tankSvg(pct, cls)}</div>
+        <div>
+          <h2>${esc(n.name)} <button class="edit" data-edit="${n.node}">Edit</button></h2>
+          <div class="big">${fmt(pct)}<small>%</small></div>
+          <div class="litres">${fmt(L.volume_l)} L ${cap ? `<span>of ${fmt(cap)} L</span>` : ""}</div>
+          <div class="facts">
+            <span>Updated <b>${ago(L.ts)}</b></span>
+            <span>24 h change <b>${ch === undefined ? "—" : (ch > 0 ? "+" : "") + fmt(ch) + " L"}</b></span>
+            <span>Water <b>${L.temp_c === null || L.temp_c === undefined ? "—" : fmt(L.temp_c, 1) + " °C"}</b></span>
+            <span>Signal ${bars(L.rssi)}<b>${L.rssi === null || L.rssi === undefined ? "" : L.rssi + " dBm"}</b></span>
+            <span>Depth <b>${L.level_mm === null || L.level_mm === undefined ? "—" : fmt(L.level_mm / 10, 1) + " cm"}</b></span>
+            <span>Delivered <b>${n.delivery_pct === undefined ? "—" : n.delivery_pct + "%"}</b></span>
+          </div>
+          ${alert}
+        </div>
+      </div>`;
+    }).join("");
+  }
+  const up = Math.round(s.now - s.stats.started);
+  $("base").innerHTML = [
+    ["LoRa HAT", hat.ok ? "OK" : `<span style="color:var(--bad)">${esc(hat.error || "not set up")}</span>`],
+    ["Frequency", hat.freq_mhz ? `${fmt(hat.freq_mhz, 3)} MHz (channel ${hat.channel})` : "—"],
+    ["Air rate", hat.air_rate || "—"],
+    ["Packets received", fmt(s.stats.packets) + (s.stats.bad ? ` (${fmt(s.stats.bad)} unreadable)` : "")],
+    ["Last packet", ago(s.stats.last_rx)],
+    ["Running for", up < 3600 ? Math.round(up/60) + " min" : up < 86400 ? (up/3600).toFixed(1) + " h" : (up/86400).toFixed(1) + " days"],
+    ["Software", "Watershed base " + s.version],
+  ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  $("events").textContent = s.events.slice().reverse().map(e => new Date(e.ts * 1000).toLocaleTimeString() + "  " + e.msg).join("\n");
+}
+async function refresh(){
+  try{ state = await (await fetch("/api/state")).json(); render(); loadChart(); }
+  catch(e){ $("hatDot").className = "dot bad"; $("hatText").textContent = "Can't reach the base station service"; }
+}
+let chartBusy = false;
+async function loadChart(){
+  if (selected === null || chartBusy) return; chartBusy = true;
+  try{
+    const rows = await (await fetch(`/api/history?node=${selected}&hours=${hours}`)).json();
+    const n = state.nodes.find(x => x.node === selected);
+    $("chartTitle").textContent = `History: ${n ? n.name : "tank " + selected}`;
+    drawChart(rows);
+  }finally{ chartBusy = false; }
+}
+function drawChart(rows){
+  const c = $("chart"), x = c.getContext("2d"), W = c.width, H = c.height, pl = 70, pr = 20, pt = 20, pb = 50;
+  x.clearRect(0, 0, W, H);
+  x.font = "22px Segoe UI, sans-serif"; x.fillStyle = "#8ea3b8";
+  const pts = rows.filter(r => r.level_pct !== null);
+  if (pts.length < 2){ x.fillText("Not enough readings yet for a chart.", pl, H / 2); return; }
+  const t1 = Date.now() / 1000, t0 = t1 - hours * 3600;
+  const X = t => pl + (t - t0) / (t1 - t0) * (W - pl - pr), Y = v => pt + (1 - v / 100) * (H - pt - pb);
+  x.strokeStyle = "#253b52"; x.lineWidth = 1;
+  for (let v = 0; v <= 100; v += 25){ x.beginPath(); x.moveTo(pl, Y(v)); x.lineTo(W - pr, Y(v)); x.stroke(); x.fillText(v + "%", 10, Y(v) + 7); }
+  const ticks = hours <= 24 ? 6 : hours <= 168 ? 7 : 6;
+  for (let i = 0; i <= ticks; i++){
+    const t = t0 + (t1 - t0) * i / ticks, d = new Date(t * 1000);
+    const lab = hours <= 24 ? d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : d.toLocaleDateString([], {day: "numeric", month: "short"});
+    x.fillText(lab, Math.min(W - 90, Math.max(pl - 20, X(t) - 30)), H - 15);
+  }
+  const g = x.createLinearGradient(0, pt, 0, H - pb); g.addColorStop(0, "rgba(43,138,240,.45)"); g.addColorStop(1, "rgba(43,138,240,.02)");
+  x.beginPath(); x.moveTo(X(pts[0].ts), Y(0));
+  pts.forEach(p => x.lineTo(X(p.ts), Y(p.level_pct))); x.lineTo(X(pts[pts.length - 1].ts), Y(0)); x.closePath();
+  x.fillStyle = g; x.fill();
+  x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(X(p.ts), Y(p.level_pct)) : x.moveTo(X(p.ts), Y(p.level_pct)));
+  x.strokeStyle = "#5fb0ff"; x.lineWidth = 3.5; x.stroke();
+}
+$("tanks").addEventListener("click", e => {
+  const ed = e.target.closest("[data-edit]");
+  if (ed){ openEdit(+ed.dataset.edit); return; }
+  const t = e.target.closest(".tank"); if (!t) return;
+  selected = +t.dataset.node; render(); loadChart();
+});
+document.querySelectorAll(".ranges button").forEach(b => b.onclick = () => {
+  hours = +b.dataset.h; document.querySelectorAll(".ranges button").forEach(o => o.classList.toggle("on", o === b)); loadChart();
+});
+function openEdit(node){
+  const n = state.nodes.find(x => x.node === node); if (!n) return; editing = node;
+  $("dlgTitle").textContent = `Tank settings (node ${node})`;
+  $("dName").value = n.name; $("dLow").value = n.low_pct; $("dCap").value = n.capacity_l || "";
+  $("dlg").showModal();
+}
+$("dCancel").onclick = () => $("dlg").close();
+$("dSave").onclick = async () => {
+  const body = {name: $("dName").value, low_pct: $("dLow").value || 0, capacity_l: $("dCap").value || 0};
+  const r = await fetch(`/api/node/${editing}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  if (!r.ok){ alert((await r.json()).error || "Couldn't save"); return; }
+  $("dlg").close(); refresh();
+};
+$("reconf").onclick = async () => { await fetch("/api/hat/reconfigure", {method: "POST", body: "{}"}); refresh(); };
+setInterval(() => { $("clock").textContent = new Date().toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}); }, 1000);
+refresh(); setInterval(refresh, 10000);
+</script>
+</body>
+</html>
