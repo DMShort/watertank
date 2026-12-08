@@ -26,3 +26,5 @@ basestation/e22_manual_extract.txt
 .vscode/
 Thumbs.db
 desktop.ini
+__pycache__/
+*.pyc
