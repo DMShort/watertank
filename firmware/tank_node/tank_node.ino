@@ -378,7 +378,8 @@ void printConfig() {
 
 void printHelp() {
   Serial.println("commands:");
-  Serial.println("  CAL EMPTY          - capture a live reading now, save as the empty point");
+  Serial.println("  CAL LEVEL <cm>     - tank has water: enter today's depth, works out sensor-to-floor");
+  Serial.println("  CAL EMPTY          - capture a live reading now, save as the empty point (keeps height)");
   Serial.println("  CAL FULL           - capture a live reading now, save as the full point");
   Serial.println("  CAL SET EMPTY <cm> - set the empty point directly");
   Serial.println("  CAL SET FULL <cm>  - set the full point directly");
@@ -386,6 +387,7 @@ void printHelp() {
   Serial.println("  NODE SET <id>      - set this node's id (1-255), matches its LoRa/MQTT identity");
   Serial.println("  TANK SET SHAPE <VERT|HORIZ|RECT> - upright round / lying round / rectangular");
   Serial.println("  TANK SET DIAM <cm>   - inside diameter (VERT, HORIZ)");
+  Serial.println("  TANK SET HEIGHT <cm> - water height when full, floor to overflow");
   Serial.println("  TANK SET LEN <cm>    - inside length (HORIZ, RECT)");
   Serial.println("  TANK SET WIDTH <cm>  - inside width (RECT)");
   Serial.println("  RADIO TX ON|OFF      - enable/disable LoRa transmit (saved)");
@@ -472,13 +474,36 @@ void handleSerialCommands() {
         if (d < 0) {
           Serial.println("@ERR no echo heard - point the sensor at the target and try again");
         } else {
-          if (serialLine == "CAL EMPTY") { calEmptyCm = d; prefs.putFloat("emptyCm", calEmptyCm); }
+          // keep the tank's full height, so the full line moves with the floor
+          if (serialLine == "CAL EMPTY") { float h = maxHeightCm(); calEmptyCm = d; calFullCm = d - h;
+                                           prefs.putFloat("emptyCm", calEmptyCm); prefs.putFloat("fullCm", calFullCm); }
           else                           { calFullCm  = d; prefs.putFloat("fullCm", calFullCm); }
           Serial.print("captured ");
           Serial.print(d, 1);
           Serial.println(" cm, saved");
           printConfig();
         }
+      } else if (serialLine.startsWith("CAL LEVEL ")) {
+        // tank already has water in it: the user measures today's depth and
+        // we work out the sensor-to-floor distance, keeping the full height
+        String arg = serialLine.substring(10); arg.trim();
+        float depth = arg.toFloat();
+        float d = readDistanceMedianCm(7);
+        if (arg.length() == 0 || !(isdigit(arg.c_str()[0]) || arg.c_str()[0] == '.') || depth > 5000) {
+          Serial.println("@ERR depth must be 0-5000 cm");
+        } else if (d < 0) {
+          Serial.println("@ERR no echo heard - check the sensor and try again");
+        } else {
+          float h = maxHeightCm();
+          calEmptyCm = d + depth; calFullCm = calEmptyCm - h;
+          prefs.putFloat("emptyCm", calEmptyCm); prefs.putFloat("fullCm", calFullCm);
+          Serial.printf("water at %.1f cm + %.1f cm deep = %.1f cm to the floor, saved\n", d, depth, calEmptyCm);
+          printConfig();
+        }
+      } else if (serialLine.startsWith("TANK SET HEIGHT ")) {
+        float v = serialLine.substring(16).toFloat();
+        if (v <= 0 || v > 5000) Serial.println("@ERR height must be 0-5000 cm");
+        else { calFullCm = calEmptyCm - v; prefs.putFloat("fullCm", calFullCm); printConfig(); }
       } else if (serialLine.startsWith("CAL SET EMPTY ")) {
         calEmptyCm = serialLine.substring(14).toFloat();
         prefs.putFloat("emptyCm", calEmptyCm);

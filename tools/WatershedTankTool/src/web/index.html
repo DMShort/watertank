@@ -79,6 +79,8 @@
   .sub{font-size:12.5px;font-weight:650;color:var(--ink);margin:16px 0 8px;padding-top:12px;border-top:1px solid var(--line)}
   .cap{display:flex;justify-content:space-between;align-items:center;background:var(--chip);border-radius:8px;padding:8px 12px;margin-top:12px;font-size:13px}
   .cap b{font-size:18px;font-variant-numeric:tabular-nums}
+  .depthbox{background:#f3f8fe;border:1px solid #cfe1f6;border-radius:10px;padding:10px 12px}
+  .dbt{font-size:13px;font-weight:650}
   .capwarn{font-size:12.5px;margin-top:6px}
   .toggle{display:flex;align-items:center;gap:8px;font-size:13px;margin-top:12px}
   .actions{display:flex;gap:8px;margin-top:14px;align-items:center;flex-wrap:wrap}
@@ -218,22 +220,29 @@
       </div>
       <div class="grid2">
         <label class="f" id="fDiam">Inside diameter (cm)<input id="iDiam" inputmode="decimal"></label>
+        <label class="f" id="fHeight"><span id="lHeight">Water height: floor to overflow (cm)</span><input id="iHeight" inputmode="decimal"></label>
         <label class="f" id="fLen">Inside length (cm)<input id="iLen" inputmode="decimal"></label>
         <label class="f" id="fWidth">Inside width (cm)<input id="iWidth" inputmode="decimal"></label>
         <label class="f">Node ID (1–255)<input id="iNode" inputmode="numeric"></label>
       </div>
+      <p class="hint" id="hHeight">Height is how deep the water is when the tank is full, from the inside floor up to the bottom of the overflow pipe. On the outside, measure from the base to the bottom of the overflow, then take off about 5 cm for the floor thickness and base.<span id="hDiam"> For the inside diameter, run a tape around the outside of the tank, divide by 3.14, then take off about 1 cm for the walls.</span></p>
 
-      <div class="sub">Calibration: distances from the sensor face</div>
-      <div class="row">
-        <label class="f">Empty: sensor to tank floor (cm)<input id="iEmpty" inputmode="decimal"></label>
-        <button id="capEmpty" title="Only if the tank is empty right now">Capture now</button>
+      <div class="sub">Where the sensor sits</div>
+      <div class="depthbox">
+        <div class="dbt">Tank already has water in it?</div>
+        <p class="hint" style="margin:2px 0 8px">Measure how deep the water is right now, and the tool works out the rest. Push a stick or weighted tape through the inlet or lid to the floor and read the wet line. On a poly tank you can also shine a torch at the wall and measure up to the water line from the inside floor.</p>
+        <div class="row">
+          <label class="f">Water depth right now (cm)<input id="iDepth" inputmode="decimal"></label>
+          <button id="btnDepth">Work it out</button>
+        </div>
+        <div class="hint" id="depthMsg">The sensor needs to be fitted and reading first.</div>
       </div>
-      <p class="hint">Measure with a tape from the sensor face down to the floor (or to the outlet, if you only want usable water). Use "Capture now" only if the tank really is empty.</p>
-      <div class="row" style="margin-top:10px">
-        <label class="f">Full: sensor to overflow level (cm)<input id="iFull" inputmode="decimal"></label>
-        <button id="capFull" title="Only if the water is at overflow right now">Capture now</button>
+      <div class="row" style="margin-top:12px">
+        <label class="f">Sensor face to tank floor (cm)<input id="iEmpty" inputmode="decimal"></label>
+        <button id="capEmpty" title="Only if the tank is empty right now">Tank is empty: capture</button>
       </div>
-      <p class="hint">Distance from the sensor face to the overflow outlet's water line. Keep it at least 25 cm, or a full tank may read as no echo.</p>
+      <p class="hint">Filled in for you by "Work it out", or measure it with a tape. Set it to the outlet instead of the floor if you only want to count water you can draw off.</p>
+      <div class="cap" style="margin-top:8px"><span>Sensor face to full line</span><b id="fullCalc">—</b></div>
 
       <div class="cap"><span>Capacity from these numbers</span><b id="capCalc">—</b></div>
       <div class="row" style="margin-top:8px">
@@ -335,7 +344,9 @@ function volumeAt(c, h){
   const r = c.diam / 2; return Math.PI * r * r * h / 1000;
 }
 function formGeom(){
-  return {shape, diam:num("iDiam")||0, len:num("iLen")||0, width:num("iWidth")||0, empty:num("iEmpty"), full:num("iFull")};
+  const empty = num("iEmpty"), height = num("iHeight");
+  return {shape, diam:num("iDiam")||0, len:num("iLen")||0, width:num("iWidth")||0, empty, height,
+          full: (empty != null && height != null) ? Math.round((empty - height) * 10) / 10 : null};
 }
 
 // ---------- status / header ----------
@@ -369,7 +380,7 @@ function renderStatus(){
   b.className = "banner" + (bannerCls ? " show " + bannerCls : ""); b.innerHTML = bannerHtml;
   $("btnDisc").disabled = !status.connected;
   const ready = status.connected && status.ident;
-  for (const id of ["btnApply","btnReload","capEmpty","capFull","cmdSend"]) $(id).disabled = !status.connected || (id !== "cmdSend" && !ready);
+  for (const id of ["btnApply","btnReload","capEmpty","btnDepth","cmdSend"]) $(id).disabled = !status.connected || (id !== "cmdSend" && !ready);
   $("tStart").disabled = !ready || testRunning;
   renderFw();
   if (status.session_log && !$("supMsg").textContent) $("supMsg").textContent = "This session is being logged to " + status.session_log;
@@ -452,13 +463,16 @@ function setShape(s){
   $("fDiam").style.display  = (s === "VERT" || s === "HORIZ") ? "" : "none";
   $("fLen").style.display   = (s === "HORIZ" || s === "RECT") ? "" : "none";
   $("fWidth").style.display = (s === "RECT") ? "" : "none";
+  $("hDiam").style.display = (s === "RECT") ? "none" : "";
+  $("lHeight").textContent = s === "HORIZ" ? "Water height when full (cm, usually the diameter)" : "Water height: floor to overflow (cm)";
   updateCap(); drawTank();
 }
 function fillForm(c){
   if (!c) return;
   setShape(c.shape || "VERT");
   $("iDiam").value = c.diam_cm; $("iLen").value = c.len_cm; $("iWidth").value = c.width_cm;
-  $("iNode").value = c.node_id; $("iEmpty").value = c.empty_cm; $("iFull").value = c.full_cm;
+  $("iNode").value = c.node_id; $("iEmpty").value = c.empty_cm;
+  $("iHeight").value = Math.round((c.empty_cm - c.full_cm) * 10) / 10;
   $("iTx").checked = !!c.tx_on;
   $("iEvery").value = c.tx_every_s || "";
   $("radioInfo").textContent = c.radio_mode ? `Radio: ${c.radio_mode === "E22" ? "base station (E22 HAT) mode" : "raw LoRa mode"}, ${Number(c.freq_mhz).toFixed(3)} MHz, ${c.tx_power} dBm.` : "";
@@ -469,19 +483,21 @@ function markDirty(){ dirty = true; $("setMsg").textContent = "Unsaved changes";
 function updateCap(){
   const g = formGeom(), w = $("capWarn");
   let msgs = [];
+  $("fullCalc").textContent = g.full == null ? "—" : fmt(g.full, 1) + " cm";
   if (g.empty == null || g.full == null){ $("capCalc").textContent = "—"; w.textContent = ""; return; }
-  const hMax = g.empty - g.full;
-  if (hMax <= 0){ $("capCalc").textContent = "—"; w.innerHTML = `<span style="color:var(--fail)">Empty distance must be bigger than full distance.</span>`; return; }
+  const hMax = g.height;
+  if (!(hMax > 0)){ $("capCalc").textContent = "—"; w.innerHTML = `<span style="color:var(--fail)">Enter the water height when full.</span>`; return; }
+  if (g.full < 0){ $("capCalc").textContent = fmt(volumeAt(g, hMax), 0) + " L"; w.innerHTML = `<span style="color:var(--fail)">The sensor would be ${fmt(-g.full,0)} cm below the full line. Check the height and the sensor-to-floor distance.</span>`; return; }
   const cap = volumeAt(g, hMax);
   $("capCalc").textContent = fmt(cap, 0) + " L";
-  if (g.shape === "HORIZ" && hMax > g.diam + 1) msgs.push(`<span style="color:var(--warn)">Empty − full (${fmt(hMax,1)} cm) is more than the diameter (${fmt(g.diam,1)} cm). For a tank on its side, these are usually about equal.</span>`);
-  if (g.full < 22) msgs.push(`<span style="color:var(--warn)">The full point is ${fmt(g.full,0)} cm from the sensor. The JSN-SR04T needs about 25 cm, so raise the sensor on a riser.</span>`);
+  if (g.shape === "HORIZ" && hMax > g.diam + 1) msgs.push(`<span style="color:var(--warn)">The full height (${fmt(hMax,1)} cm) is more than the diameter (${fmt(g.diam,1)} cm). For a tank on its side, these are usually about equal.</span>`);
+  if (g.full < 22) msgs.push(`<span style="color:var(--warn)">When full, the water is only ${fmt(g.full,0)} cm from the sensor. The JSN-SR04T needs about 25 cm, so a full tank may read as "no echo". Raise the sensor on a riser.</span>`);
   const rated = num("iRated");
   if (rated){
     const diff = (cap - rated) / rated * 100;
     const col = Math.abs(diff) <= 5 ? "var(--ok)" : Math.abs(diff) <= 12 ? "var(--warn)" : "var(--fail)";
     msgs.push(`<span style="color:${col}">${diff >= 0 ? "+" : ""}${fmt(diff,1)}% vs rated ${fmt(rated,0)} L.</span> ` +
-      (Math.abs(diff) > 5 ? "Check the diameter is the <i>inside</i> measurement, and the empty/full points." : "Looks right."));
+      (Math.abs(diff) > 5 ? "Check the diameter is the <i>inside</i> measurement, and the water height." : "Looks right."));
   }
   w.innerHTML = msgs.join("<br>");
 }
@@ -626,7 +642,7 @@ function connectEvents(){
   es.addEventListener("cfg", e => { cfg = JSON.parse(e.data); if (!dirty) fillForm(cfg); drawTank(); });
   es.addEventListener("reading", e => {
     last = JSON.parse(e.data); lastAt = Date.now();
-    history.push({t: Date.now(), h: last.height_cm});
+    history.push({t: Date.now(), h: last.height_cm, d: last.distance_cm});
     if (history.length > 300) history.shift();
     renderReading();
   });
@@ -644,23 +660,51 @@ function connectEvents(){
 
 // ---------- wiring ----------
 document.querySelectorAll(".shape").forEach(el => el.onclick = () => { setShape(el.dataset.s); markDirty(); });
-["iDiam","iLen","iWidth","iNode","iEmpty","iFull","iTx","iEvery"].forEach(id => $(id).addEventListener("input", markDirty));
+["iDiam","iHeight","iLen","iWidth","iNode","iEmpty","iTx","iEvery"].forEach(id => $(id).addEventListener("input", markDirty));
 $("iRated").addEventListener("input", updateCap);
 $("btnApply").onclick = async () => {
-  const body = {shape, node_id: num("iNode"), empty_cm: num("iEmpty"), full_cm: num("iFull"), tx_on: $("iTx").checked};
+  const g = formGeom();
+  const body = {shape, node_id: num("iNode"), empty_cm: g.empty, full_cm: g.full, tx_on: $("iTx").checked};
   if ($("iEvery").value.trim() !== "") body.tx_every_s = num("iEvery");
   if (shape !== "RECT") body.diam_cm = num("iDiam");
   if (shape !== "VERT") body.len_cm = num("iLen");
   if (shape === "RECT") body.width_cm = num("iWidth");
   for (const k in body) if (body[k] === null){ toast("Fill in all the fields shown first", true); return; }
-  if (body.empty_cm <= body.full_cm){ toast("Empty distance must be bigger than full distance", true); return; }
+  if (!(g.height > 0)){ toast("Enter the water height when full", true); return; }
+  if (g.full < 0){ toast("The sensor can't be below the full line. Check the height and sensor-to-floor numbers", true); return; }
   try{ $("btnApply").disabled = true; await api("/api/config", body); dirty = false; $("setMsg").textContent = "Saved to node ✓"; $("setMsg").className = "msg"; toast("Settings saved to the node"); }
   catch(e){ toast(e.message, true); }
   finally{ $("btnApply").disabled = false; }
 };
 $("btnReload").onclick = async () => { dirty = false; try{ await api("/api/cmd", {cmd:"CAL SHOW"}); }catch(e){ toast(e.message, true); } };
 $("capEmpty").onclick = async () => { if (!confirmBox("Capture EMPTY now? Only do this if the tank is empty (water at the floor or outlet).")) return; dirty = false; try{ await api("/api/cmd", {cmd:"CAL EMPTY"}); }catch(e){ toast(e.message, true); } };
-$("capFull").onclick  = async () => { if (!confirmBox("Capture FULL now? Only do this if the water is at the overflow level.")) return; dirty = false; try{ await api("/api/cmd", {cmd:"CAL FULL"}); }catch(e){ toast(e.message, true); } };
+// Sensor-to-floor from today's water depth: the median of the last ~20 s of
+// live distance readings, plus the depth the user measured.
+function recentDistance(){
+  const cut = Date.now() - 20000;
+  const d = history.filter(p => p.t >= cut && p.d != null).map(p => p.d).sort((a, b) => a - b);
+  if (d.length < 3) return null;
+  return {median: d[Math.floor(d.length / 2)], spread: d[d.length - 1] - d[0], n: d.length};
+}
+$("btnDepth").onclick = () => {
+  const depth = num("iDepth"), m = $("depthMsg");
+  if (depth == null || depth < 0){ toast("Enter the water depth in cm first", true); return; }
+  const r = recentDistance();
+  if (!r){ m.innerHTML = `<span style="color:var(--fail)">Not enough readings yet. The sensor needs to be fitted in the tank and reading for about 20 seconds (watch the Distance box).</span>`; return; }
+  const empty = Math.round((r.median + depth) * 10) / 10;
+  $("iEmpty").value = empty;
+  if (!(num("iHeight") > 0)) toast("Now enter the water height when full", true);
+  markDirty();
+  let msg = `Sensor sees the water at ${fmt(r.median,1)} cm, plus ${fmt(depth,1)} cm of water = <b>${fmt(empty,1)} cm</b> to the floor.`;
+  const g = formGeom();
+  if (g.height > 0 && g.full >= 0){
+    const c = Object.assign({}, g), cap = volumeAt(c, g.height), v = volumeAt(c, Math.min(depth, g.height));
+    msg += ` That puts the tank at about <b>${fmt(cap > 0 ? v / cap * 100 : 0, 0)}%</b> (${fmt(v,0)} L). Click <b>Save to node</b> to keep it.`;
+  } else msg += ` Click <b>Save to node</b> to keep it.`;
+  if (r.spread > 3) msg += `<br><span style="color:var(--warn)">Readings are jumping around by ${fmt(r.spread,0)} cm. Check the sensor is pointing straight down and clear of the inlet and walls.</span>`;
+  if (g.height > 0 && depth > g.height) msg += `<br><span style="color:var(--warn)">That depth is more than the full height. Check both numbers.</span>`;
+  m.innerHTML = msg;
+};
 function confirmBox(msg){ return window.confirm(msg); }
 $("btnConnect").onclick = async () => { const p = $("portsel").value; if (!p) return; try{ const r = await api("/api/connect", {port:p}); if (!r.identified && !status.legacy) toast(`${p} opened but no Watershed node answered`, true); }catch(e){ toast(e.message, true); } };
 $("btnAuto").onclick = async () => { try{ await api("/api/autodetect"); toast("Looking for the node…"); }catch(e){ toast(e.message, true); } };
