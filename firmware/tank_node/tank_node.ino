@@ -18,7 +18,8 @@
  *
  * v0.5 adds "E22 mode" (the default): transmits so the Pi's Waveshare SX1262
  * LoRa HAT (Ebyte E22-900T22S) receives it - 916.125 MHz (channel 66),
- * SF11, BW500, sync 0x14, LDRO on, 32-symbol preamble, and Ebyte's packet
+ * SF11, BW500, sync 0x5A when sending (0x14 when listening to the HAT),
+ * LDRO on, 32-symbol preamble, and Ebyte's packet
  * framing (see basestation/E22_PROTOCOL.md). Readings still update every
  * 2 s on the screen/serial; LoRa sends every 60 s by default (RADIO TX EVERY).
  * "RAW" mode keeps the old plain RadioLib settings (RADIO SET ...).
@@ -145,6 +146,7 @@ bool txEnabled = true;  // RADIO TX OFF for local tests with no base station
 // E22 = talk to the Pi's Ebyte E22 HAT (default); RAW = plain RadioLib LoRa
 enum RadioMode : uint8_t { MODE_E22 = 0, MODE_RAW = 1 };
 uint8_t radioMode;
+const uint8_t E22_TX_SYNC = 0x5A;
 bool e22Compact = true;            // RADIO FORMAT COMPACT|FULL (FULL = "WS"+15 bytes)
 uint8_t e22Channel;          // 850.125 + channel MHz; 66 = 916.125
 int8_t  txPowerDbm;
@@ -296,7 +298,9 @@ bool radioStart() {
   int16_t st;
   if (radioMode == MODE_E22) {
     // freq, bw, sf, cr(4/5), sync, power, preamble
-    st = radio.begin(e22FreqMhz(), 500.0, 11, 5, 0x14, txPowerDbm, 32);
+    // sync 0x5A: the HAT only accepted 0x50-0x5F (not 0x55) in the 2026-12-09
+    // RADIO SWEEP, and only with LDRO on; 0x14 is what it sends with
+    st = radio.begin(e22FreqMhz(), 500.0, 11, 5, E22_TX_SYNC, txPowerDbm, 32);
     if (st == RADIOLIB_ERR_NONE) st = radio.forceLDRO(true);
   } else {
     st = radio.begin(loraFreqMhz, loraBw, loraSf, loraCr);

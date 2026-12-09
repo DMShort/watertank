@@ -44,6 +44,20 @@ Checked examples:
 | WSHED0130 | `2C 42 EF 4E 00 00 00 09` |
 | WSHED0133 | `2C 42 EC 4D 00 00 00 09` |
 
+## Sending to the HAT (node to Pi), measured 2026-12-09
+
+The tank node's `RADIO SWEEP` sent a 9-byte message with every SX127x sync word,
+preamble 32 and 8, and LDRO on and off. The HAT passed messages to the Pi only for:
+
+- sync word **0x50-0x5F, except 0x55** (on the SX1276 with RadioLib). 0x14, which
+  receives the HAT's own messages, is **not** accepted in this direction
+- **LDRO on** (off: nothing got through)
+- either preamble length
+
+The node now sends with sync 0x5A. The exact capture replayed with sync 0x14 was
+not received, so the header format above is right; only the sync word differed.
+RSSI at about 1 m: -35 dBm.
+
 ## Not yet confirmed
 
 - Whether `2C`, `0x01` and `0xA1` change with message length, address, NETID,
