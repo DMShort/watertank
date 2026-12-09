@@ -1,7 +1,9 @@
-# Builds and publishes a release (firmware + Windows tool) automatically.
+# Builds and publishes a release automatically: tank node firmware, the
+# Windows tool, and the Raspberry Pi package (dashboard/receiver + the Tank
+# Tool for the Pi). All three share the release's version number.
 #
-#  - Every push to main that changes the firmware, the tool or this workflow
-#    becomes the next patch release: v0.4.1 -> v0.4.2 -> ...
+#  - Every push to main that changes the firmware, the tool, the Pi software
+#    or this workflow becomes the next patch release: v0.4.1 -> v0.4.2 -> ...
 #    The release notes (what Dad sees) are the commit messages since the last
 #    release, so write those for him.
 #  - For a bigger jump, push a tag yourself:  git tag -a v0.5.0 -m "notes"
@@ -10,7 +12,8 @@
 #    GitHub matches it ANYWHERE in the message (body too), so don't mention
 #    it in passing in a commit you do want released.
 #
-# Copies of the Watershed Tank Tool pick new releases up automatically.
+# Copies of the Watershed Tank Tool, and the Pi (every 6 hours), pick new
+# releases up automatically.
 name: Release
 
 on:
@@ -19,6 +22,7 @@ on:
     paths:
       - "firmware/**"
       - "tools/WatershedTankTool/**"
+      - "basestation/watershed/**"
       - ".github/workflows/release.yml"
     tags: ["v*"]
   workflow_dispatch: {}
@@ -143,6 +147,31 @@ jobs:
           GOOS=windows GOARCH=amd64 go build -trimpath \
             -ldflags "-H windowsgui -X main.appVersion=${VERSION} -X main.updateRepo=${GITHUB_REPOSITORY}" \
             -o "$GITHUB_WORKSPACE/dist/WatershedTankTool.exe" .
+
+      # ---------- Raspberry Pi package ----------
+      # watershed-base-<arch>.tar.gz = basestation/watershed + VERSION + the
+      # Tank Tool built for that Pi. The Pi's updater installs it.
+      - name: Build Pi packages
+        if: env.SKIP != '1'
+        run: |
+          for arch in arm64 armv7 amd64; do
+            stage="build/pi-$arch/watershed"
+            mkdir -p "$stage/tool"
+            cp -a basestation/watershed/. "$stage/"
+            rm -rf "$stage/__pycache__"
+            echo "$VERSION" > "$stage/VERSION"
+            case $arch in
+              arm64) GOARCH=arm64 ;;
+              armv7) GOARCH=arm; export GOARM=7 ;;
+              amd64) GOARCH=amd64 ;;
+            esac
+            (cd tools/WatershedTankTool/src && GOOS=linux GOARCH=$GOARCH go build -trimpath \
+              -ldflags "-X main.appVersion=${VERSION} -X main.updateRepo=${GITHUB_REPOSITORY}" \
+              -o "$GITHUB_WORKSPACE/$stage/tool/WatershedTankTool" .)
+            unset GOARM
+            tar -C "build/pi-$arch" -czf "dist/watershed-base-$arch.tar.gz" watershed
+          done
+          ls -la dist/watershed-base-*
 
       # ---------- esptool (official Espressif build) ----------
       - name: Fetch esptool for Windows

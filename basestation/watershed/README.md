@@ -25,9 +25,9 @@ The installer:
 
 ## Automatic updates
 
-Once installed, the Pi checks GitHub 10 minutes after it starts, then every 6 hours. When there's a newer commit to `basestation/watershed/` on `main`, it downloads and installs it. Readings and settings are kept, and open dashboards reload themselves.
+Once installed, the Pi checks GitHub 10 minutes after it starts, then every 6 hours. When there's a newer **release**, it downloads that release's Pi package (`watershed-base-<arch>.tar.gz`: this folder, the version number, and the Tank Tool built for the Pi) and installs it. Releases share one version number across the tank node firmware, the Windows tool and the Pi. Readings and settings are kept, and open dashboards reload themselves.
 
-If the dashboard doesn't come back after an update, the Pi puts the previous version back and skips that update until a newer one appears. The dashboard's **Base station** box shows the installed version and the last check.
+If the dashboard doesn't come back after an update, the Pi puts the previous version back and skips that release until a newer one appears. The dashboard's **Base station** box shows the installed version and the last check.
 
 ```bash
 journalctl -u watershed-update                        # what the updater did
@@ -58,6 +58,14 @@ The radio settings live in `/var/lib/watershed/config.json`:
 After changing them, restart the service.
 
 The node must be in **E22 mode** (the firmware default). The air format is documented in `../E22_PROTOCOL.md`.
+
+## Tank Tool on the Pi
+
+Each release's Pi package includes the Tank Tool. It runs on the Pi as the `watershed-tool` service. Plug the tank node into one of the Pi's USB ports and open **Watershed Tank Tool** from the desktop or the menu. It's the same tool as on Windows: live readings, tank setup and names, local tests, and installing firmware (using `esptool`, which the installer adds). It only opens on the Pi itself, at http://localhost:47615.
+
+## Tank names
+
+Set a tank's name in the Tank Tool (**Tank name**). It's stored on the sensor and sent to the Pi with the readings, so it shows up by itself. A name set with **Edit** on the dashboard overrides the sensor's name; clear it there to go back to the sensor's name.
 
 ## From outside the house (Tailscale)
 

@@ -224,6 +224,7 @@
         <label class="f" id="fLen">Inside length (cm)<input id="iLen" inputmode="decimal"></label>
         <label class="f" id="fWidth">Inside width (cm)<input id="iWidth" inputmode="decimal"></label>
         <label class="f">Node ID (1–255)<input id="iNode" inputmode="numeric"></label>
+        <label class="f">Tank name (shown on the base station)<input id="iName" maxlength="20" placeholder="e.g. House tank"></label>
       </div>
       <p class="hint" id="hHeight">Height is how deep the water is when the tank is full, from the inside floor up to the bottom of the overflow pipe. On the outside, measure from the base to the bottom of the overflow, then take off about 5 cm for the floor thickness and base.<span id="hDiam"> For the inside diameter, run a tape around the outside of the tank, divide by 3.14, then take off about 1 cm for the walls.</span></p>
 
@@ -472,6 +473,7 @@ function fillForm(c){
   setShape(c.shape || "VERT");
   $("iDiam").value = c.diam_cm; $("iLen").value = c.len_cm; $("iWidth").value = c.width_cm;
   $("iNode").value = c.node_id; $("iEmpty").value = c.empty_cm;
+  $("iName").value = c.name || "";
   $("iHeight").value = Math.round((c.empty_cm - c.full_cm) * 10) / 10;
   $("iTx").checked = !!c.tx_on;
   $("iEvery").value = c.tx_every_s || "";
@@ -660,11 +662,12 @@ function connectEvents(){
 
 // ---------- wiring ----------
 document.querySelectorAll(".shape").forEach(el => el.onclick = () => { setShape(el.dataset.s); markDirty(); });
-["iDiam","iHeight","iLen","iWidth","iNode","iEmpty","iTx","iEvery"].forEach(id => $(id).addEventListener("input", markDirty));
+["iDiam","iHeight","iLen","iWidth","iNode","iName","iEmpty","iTx","iEvery"].forEach(id => $(id).addEventListener("input", markDirty));
 $("iRated").addEventListener("input", updateCap);
 $("btnApply").onclick = async () => {
   const g = formGeom();
-  const body = {shape, node_id: num("iNode"), empty_cm: g.empty, full_cm: g.full, tx_on: $("iTx").checked};
+  const body = {shape, node_id: num("iNode"), name: $("iName").value.trim(), empty_cm: g.empty, full_cm: g.full, tx_on: $("iTx").checked};
+  if (body.name && !/^[A-Za-z0-9 ._-]{1,20}$/.test(body.name)){ toast("Tank name: up to 20 letters, numbers, spaces, . _ -", true); return; }
   if ($("iEvery").value.trim() !== "") body.tx_every_s = num("iEvery");
   if (shape !== "RECT") body.diam_cm = num("iDiam");
   if (shape !== "VERT") body.len_cm = num("iLen");

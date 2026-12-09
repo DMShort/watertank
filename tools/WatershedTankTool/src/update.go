@@ -345,7 +345,7 @@ func (a *App) updateState() map[string]any {
 	if m := u.latest; m != nil {
 		st["latest"] = map[string]any{"version": m.Version, "tag": m.Tag, "notes": m.Notes, "published": m.Published,
 			"tool_version": m.Tool.Version, "fw_version": m.Firmware.Version, "fw_board": m.Firmware.Board}
-		st["tool_update"] = m.Tool.File != "" && compareVersions(m.Tool.Version, appVersion) > 0
+		st["tool_update"] = runtime.GOOS == "windows" && m.Tool.File != "" && compareVersions(m.Tool.Version, appVersion) > 0
 	}
 	return st
 }
@@ -371,7 +371,8 @@ func (a *App) checkUpdates(auto bool) {
 		return
 	}
 	a.sysLine("latest release %s (tool %s, firmware %s); this tool is %s", m.Tag, m.Tool.Version, m.Firmware.Version, appVersion)
-	if auto && a.upd.autoTool && compareVersions(m.Tool.Version, appVersion) > 0 {
+	// the Windows exe replaces itself; on the Pi the base station's updater installs the tool
+	if auto && a.upd.autoTool && runtime.GOOS == "windows" && compareVersions(m.Tool.Version, appVersion) > 0 {
 		a.mu.Lock()
 		busy := (a.test != nil && !a.test.Done) || (a.flash != nil && a.flash.Running)
 		a.mu.Unlock()

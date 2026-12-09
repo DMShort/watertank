@@ -137,6 +137,7 @@ type Config struct {
 	CR        int     `json:"cr"`
 	TxOn      bool    `json:"tx_on"`
 	RadioOK   bool    `json:"radio_ok"`
+	Name      string  `json:"name"`
 }
 
 // same maths as the firmware, used for the test's reference comparison
@@ -795,6 +796,7 @@ func report(r *TestResult, c *Config) string {
 
 // ---------------- HTTP ----------------
 
+var tankNameOK = regexp.MustCompile(`^[A-Za-z0-9 ._\-]{1,20}$`)
 var cmdOK = regexp.MustCompile(`^[A-Za-z0-9 ._\-]{1,64}$`)
 
 func jsonOut(w http.ResponseWriter, v any) {
@@ -967,6 +969,14 @@ func (a *App) routes() *http.ServeMux {
 				return
 			}
 			cmds = append(cmds, fmt.Sprintf("NODE SET %d", int(v)))
+		}
+		if nm, ok := b["name"].(string); ok {
+			nm = strings.TrimSpace(nm)
+			if len(nm) > 20 || (nm != "" && !tankNameOK.MatchString(nm)) {
+				errOut(w, 400, "tank name: up to 20 letters, numbers, spaces, . _ -")
+				return
+			}
+			cmds = append(cmds, strings.TrimSpace("TANK SET NAME "+nm))
 		}
 		if s := strings.ToUpper(str(b, "shape")); s != "" {
 			if s != "VERT" && s != "HORIZ" && s != "RECT" {

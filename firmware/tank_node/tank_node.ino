@@ -156,6 +156,9 @@ const int8_t   DEFAULT_TX_POWER = 17;
 const uint16_t DEFAULT_TX_EVERY_S = 60;
 unsigned long lastTx = 0;
 bool txNow = true;           // send on the first reading after boot
+char tankName[21] = "";      // TANK SET NAME, shown by the base station
+bool nameDue = true;         // send the name after the next reading
+uint8_t sendsSinceName = 0;
 const char* lastTxResult = "NONE";
 
 // payload magic so the base station can pick tank packets out of the HAT's
@@ -275,6 +278,7 @@ uint16_t readBatteryMv() {
 void loadConfig() {
   prefs.begin("watershed", false);
   nodeId    = prefs.getUChar("nodeId", DEFAULT_NODE_ID);
+  prefs.getString("name", tankName, sizeof(tankName));
   calEmptyCm = prefs.getFloat("emptyCm", DEFAULT_EMPTY_CM);
   calFullCm  = prefs.getFloat("fullCm", DEFAULT_FULL_CM);
   loraFreqMhz = prefs.getFloat("freqMhz", DEFAULT_FREQ_MHZ);
@@ -348,6 +352,17 @@ static int hexNib(char c) {
   return -1;
 }
 
+// the node's name: 'W' 'N' node len name... (E22 framed in E22 mode)
+void sendName() {
+  if (!radioOk || !txEnabled) return;
+  uint8_t p[4 + 20], f[8 + 4 + 20];
+  size_t n = strlen(tankName);
+  p[0] = 'W'; p[1] = 'N'; p[2] = nodeId; p[3] = (uint8_t)n;
+  memcpy(p + 4, tankName, n);
+  if (radioMode == MODE_E22) radio.transmit(f, e22Frame(p, 4 + n, f));
+  else radio.transmit(p, 4 + n);
+}
+
 // send one reading over LoRa in the current mode
 int16_t sendPacket(const TankPacket& pkt) {
   if (radioMode == MODE_E22 && e22Compact) {
@@ -370,14 +385,14 @@ void printConfigJson() {
   Serial.printf("@CFG {\"node_id\":%u,\"shape\":\"%s\",\"diam_cm\":%.1f,\"len_cm\":%.1f,"
                 "\"width_cm\":%.1f,\"empty_cm\":%.1f,\"full_cm\":%.1f,\"capacity_l\":%.0f,"
                 "\"freq_mhz\":%.3f,\"sf\":%u,\"bw\":%.1f,\"cr\":%u,\"tx_on\":%s,\"radio_ok\":%s,"
-                "\"radio_mode\":\"%s\",\"e22_channel\":%u,\"tx_power\":%d,\"tx_every_s\":%u}\n",
+                "\"radio_mode\":\"%s\",\"e22_channel\":%u,\"tx_power\":%d,\"tx_every_s\":%u,\"name\":\"%s\"}\n",
                 nodeId, shapeName(tankShape), tankDiamCm, tankLenCm, tankWidthCm,
                 calEmptyCm, calFullCm, capacityL(),
                 radioMode == MODE_E22 ? e22FreqMhz() : loraFreqMhz,
                 radioMode == MODE_E22 ? 11 : loraSf, radioMode == MODE_E22 ? 500.0f : loraBw,
                 radioMode == MODE_E22 ? 5 : loraCr,
                 txEnabled ? "true" : "false", radioOk ? "true" : "false",
-                radioMode == MODE_E22 ? "E22" : "RAW", e22Channel, txPowerDbm, txEverySec);
+                radioMode == MODE_E22 ? "E22" : "RAW", e22Channel, txPowerDbm, txEverySec, tankName);
 }
 
 void printConfig() {
@@ -419,6 +434,7 @@ void printHelp() {
   Serial.println("  CAL SET FULL <cm>  - set the full point directly");
   Serial.println("  CAL SHOW           - print current config");
   Serial.println("  NODE SET <id>      - set this node's id (1-255), matches its LoRa/MQTT identity");
+  Serial.println("  TANK SET NAME <text>   - name shown on the base station (20 max, blank clears)");
   Serial.println("  TANK SET SHAPE <VERT|HORIZ|RECT> - upright round / lying round / rectangular");
   Serial.println("  TANK SET DIAM <cm>   - inside diameter (VERT, HORIZ)");
   Serial.println("  TANK SET HEIGHT <cm> - water height when full, floor to overflow");
@@ -450,6 +466,7 @@ void handleSerialCommands() {
     if (c == '\n' || c == '\r') {
       if (serialLine.length() == 0) continue;
       serialLine.trim();
+      String rawLine = serialLine;   // original case, for TANK SET NAME
       serialLine.toUpperCase();
 
       if (serialLine == "HELP") {
@@ -614,6 +631,22 @@ void handleSerialCommands() {
         runRadioSweep();
       } else if (serialLine == "RADIO LISTEN") {
         runRadioListen();
+      } else if (serialLine.startsWith("TANK SET NAME")) {
+        // letters, digits, space . _ - (what the tool's command line allows), 20 max
+        String nm = rawLine.length() > 14 ? rawLine.substring(14) : String("");
+        nm.trim();
+        bool ok = nm.length() <= 20;
+        for (size_t i = 0; ok && i < (size_t)nm.length(); i++) {
+          char c = nm.c_str()[i];
+          ok = isalnum((unsigned char)c) || c == ' ' || c == '.' || c == '_' || c == '-';
+        }
+        if (!ok) Serial.println("@ERR name: up to 20 letters, digits, spaces, . _ -");
+        else {
+          strncpy(tankName, nm.c_str(), sizeof(tankName) - 1); tankName[sizeof(tankName) - 1] = 0;
+          prefs.putString("name", tankName);
+          nameDue = true;
+          printConfig();
+        }
       } else if (serialLine.startsWith("NODE SET ")) {
         int id = serialLine.substring(9).toInt();
         if (id < 1 || id > 255) {
@@ -621,6 +654,7 @@ void handleSerialCommands() {
         } else {
           nodeId = (uint8_t)id;
           prefs.putUChar("nodeId", nodeId);
+          nameDue = true;
           printConfig();
         }
       } else {
@@ -815,8 +849,15 @@ void loop() {
     lastTxResult = txResult;
     lastTx = millis();
     txNow = false;
+    if (++sendsSinceName >= 10) nameDue = true;
   } else {
     txResult = "WAIT";
+    // the name goes in its own message a few seconds after a reading
+    if (nameDue && millis() - lastTx > 3000) {
+      sendName();
+      nameDue = false;
+      sendsSinceName = 0;
+    }
   }
   long txNextS = (!txEnabled || !radioOk) ? -1
                : (long)txEverySec - (long)((millis() - lastTx) / 1000UL);

@@ -11,6 +11,7 @@
     --water:#2b8af0; --water2:#5fb0ff; --ok:#3ccf7c; --warn:#f0a53c; --bad:#ef5a4f; --accent:#5fb0ff;
   }
   *{box-sizing:border-box}
+  html{scrollbar-color:#2a4058 var(--bg);scrollbar-width:thin}
   html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,"Noto Sans",sans-serif}
   header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);flex-wrap:wrap}
   header h1{margin:0;font-size:20px;font-weight:700;letter-spacing:.01em}
@@ -46,6 +47,9 @@
   .ranges button{background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
   .ranges button.on{color:var(--ink);border-color:var(--accent)}
   canvas{width:100%;height:260px;display:block}
+  .ver{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+  .toolbtn{text-decoration:none;font-size:13px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);padding:6px 12px}
+  .kfoot{display:none}
   .row2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
   @media (max-width:900px){.row2{grid-template-columns:1fr}}
   table{width:100%;border-collapse:collapse;font-size:13.5px}
@@ -64,21 +68,41 @@
   body.kiosk header{padding:12px 26px}
   body.kiosk .big{font-size:64px}
   body.kiosk .tank{grid-template-columns:150px 1fr}
-  body.kiosk .edit, body.kiosk .events-panel{display:none}
+  body.kiosk .tanks{grid-template-columns:repeat(auto-fill,minmax(400px,1fr))}
+  body.kiosk .edit, body.kiosk .events-panel, body.kiosk .row2, body.kiosk .toolbtn{display:none}
+  /* the Pi's screen shows everything at once: no page scrolling */
+  body.kiosk{height:100vh;overflow:hidden;display:flex;flex-direction:column}
+  body.kiosk main{flex:1;min-height:0;max-width:none;width:100%;padding:16px 22px 10px;gap:14px}
+  body.kiosk .chartpanel{flex:1;min-height:0;display:flex;flex-direction:column;padding:14px 18px}
+  body.kiosk .chartpanel h3{margin-bottom:6px}
+  body.kiosk .chartpanel canvas{flex:1;min-height:0;height:auto}
+  body.kiosk .kfoot{display:flex;gap:18px;flex-wrap:wrap;padding:6px 22px 10px;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  body.kiosk .kfoot b{color:var(--ink);font-weight:600}
+  body.kiosk .kfoot .sp{flex:1}
+  @media (max-height:700px){
+    body.kiosk .big{font-size:48px}
+    body.kiosk .tank{grid-template-columns:110px 1fr;padding:14px}
+    body.kiosk .tanks{grid-template-columns:repeat(auto-fill,minmax(340px,1fr))}
+    body.kiosk main{padding-top:10px;gap:10px}
+    body.kiosk header{padding:8px 22px}
+  }
+  @media (max-height:520px){ body.kiosk .chartpanel{display:none} }
 </style>
 </head>
 <body>
 <header>
   <h1>💧 Watershed</h1>
   <span class="sub" id="subtitle">Water tank monitor</span>
+  <span class="ver" id="ver"></span>
   <span class="sp"></span>
   <span class="pill"><span class="dot" id="hatDot"></span><span id="hatText">Base station starting…</span></span>
+  <a class="toolbtn" id="toolBtn" href="http://localhost:47615/" target="_blank" hidden>Tank Tool</a>
   <span class="clock" id="clock"></span>
 </header>
 <main>
   <section class="tanks" id="tanks"><div class="empty">Waiting for the first reading from a tank…</div></section>
 
-  <section class="panel">
+  <section class="panel chartpanel">
     <h3><span id="chartTitle">History</span><span class="sp"></span>
       <span class="ranges"><button data-h="24" class="on">24 h</button> <button data-h="168">7 days</button> <button data-h="720">30 days</button></span>
     </h3>
@@ -97,10 +121,12 @@
     </div>
   </section>
 </main>
+<footer class="kfoot" id="kfoot"></footer>
 
 <dialog id="dlg">
   <h4 id="dlgTitle">Tank settings</h4>
   <label>Name<input id="dName" maxlength="40"></label>
+  <p class="hint" id="dNameHint">Leave empty to use the name set on the sensor with the Tank Tool.</p>
   <label>Low level warning at (%)<input id="dLow" inputmode="numeric"></label>
   <p class="hint">The card turns amber below this level and red below half of it.</p>
   <label>Rated capacity (L, optional)<input id="dCap" inputmode="numeric"></label>
@@ -116,6 +142,7 @@ if (kiosk) document.body.classList.add("kiosk");
 let state = null, selected = null, hours = 24, editing = null;
 const fmt = (v, d = 0) => v === null || v === undefined || isNaN(v) ? "—" : Number(v).toLocaleString(undefined, {minimumFractionDigits: d, maximumFractionDigits: d});
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const verText = s => !s.version ? "" : /^\d/.test(s.version) ? "v" + s.version : s.version;
 function ago(ts){
   if (!ts) return "never";
   const s = Math.max(0, Math.round(Date.now()/1000 - ts));
@@ -188,9 +215,15 @@ function render(){
     ["Packets received", fmt(s.stats.packets) + (s.stats.bad ? ` (${fmt(s.stats.bad)} unreadable)` : "")],
     ["Last packet", ago(s.stats.last_rx)],
     ["Running for", up < 3600 ? Math.round(up/60) + " min" : up < 86400 ? (up/3600).toFixed(1) + " h" : (up/86400).toFixed(1) + " days"],
-    ["Software", "Watershed base " + s.version + (s.update && s.update.sha ? ` · ${esc(s.update.sha.slice(0, 7))} (${new Date(s.update.date).toLocaleDateString()})` : "")],
+    ["Software", "Watershed " + esc(verText(s)) + (s.update && s.update.date ? ` (released ${new Date(s.update.date).toLocaleDateString()})` : "")],
     ["Auto-update", !s.update ? "not set up" : esc(s.update.status || "—") + (s.update.last_check ? ` · checked ${ago(s.update.last_check)}` : "")],
   ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  $("ver").textContent = verText(s);
+  $("kfoot").innerHTML = `<span>Last packet <b>${ago(s.stats.last_rx)}</b></span>`
+    + `<span>Packets <b>${fmt(s.stats.packets)}</b></span>`
+    + `<span>${hat.ok ? "LoRa " + fmt(hat.freq_mhz, 3) + " MHz" : "LoRa HAT: " + esc(hat.error || "not set up")}</span>`
+    + `<span class="sp"></span><span>Watershed ${esc($("ver").textContent)}</span>`;
+  $("toolBtn").hidden = !(s.tool && ["localhost", "127.0.0.1"].includes(location.hostname));
   $("events").textContent = s.events.slice().reverse().map(e => new Date(e.ts * 1000).toLocaleTimeString() + "  " + e.msg).join("\n");
 }
 async function refresh(){
@@ -213,28 +246,38 @@ async function loadChart(){
     drawChart(rows);
   }finally{ chartBusy = false; }
 }
+let lastRows = [];
+window.addEventListener("resize", () => drawChart(lastRows));
 function drawChart(rows){
-  const c = $("chart"), x = c.getContext("2d"), W = c.width, H = c.height, pl = 70, pr = 20, pt = 20, pb = 50;
+  lastRows = rows;
+  const c = $("chart"), dpr = window.devicePixelRatio || 1;
+  // draw at the canvas's real on-screen size, so it's sharp and fills its box
+  const cw = Math.max(200, Math.round(c.clientWidth * dpr)), ch = Math.max(100, Math.round(c.clientHeight * dpr));
+  if (c.width !== cw || c.height !== ch){ c.width = cw; c.height = ch; }
+  const css = Math.max(11, Math.min(14, c.clientWidth / 95));   // label size follows the chart size
+  const x = c.getContext("2d"), W = c.width, H = c.height, fs = Math.round(css * dpr);
+  const pl = Math.round(fs * 3.4), pr = Math.round(fs * 0.8), pt = Math.round(fs * 0.8), pb = Math.round(fs * 2.4);
   x.clearRect(0, 0, W, H);
-  x.font = "22px Segoe UI, sans-serif"; x.fillStyle = "#8ea3b8";
+  x.font = `${fs}px Segoe UI, sans-serif`; x.fillStyle = "#8ea3b8";
   const pts = rows.filter(r => r.level_pct !== null);
   if (pts.length < 2){ x.fillText("Not enough readings yet for a chart.", pl, H / 2); return; }
   const t1 = Date.now() / 1000, t0 = t1 - hours * 3600;
   const X = t => pl + (t - t0) / (t1 - t0) * (W - pl - pr), Y = v => pt + (1 - v / 100) * (H - pt - pb);
   x.strokeStyle = "#253b52"; x.lineWidth = 1;
-  for (let v = 0; v <= 100; v += 25){ x.beginPath(); x.moveTo(pl, Y(v)); x.lineTo(W - pr, Y(v)); x.stroke(); x.fillText(v + "%", 10, Y(v) + 7); }
+  for (let v = 0; v <= 100; v += 25){ x.beginPath(); x.moveTo(pl, Y(v)); x.lineTo(W - pr, Y(v)); x.stroke(); x.fillText(v + "%", 6 * dpr, Y(v) + fs * 0.35); }
   const ticks = hours <= 24 ? 6 : hours <= 168 ? 7 : 6;
   for (let i = 0; i <= ticks; i++){
     const t = t0 + (t1 - t0) * i / ticks, d = new Date(t * 1000);
     const lab = hours <= 24 ? d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : d.toLocaleDateString([], {day: "numeric", month: "short"});
-    x.fillText(lab, Math.min(W - 90, Math.max(pl - 20, X(t) - 30)), H - 15);
+    const tw = x.measureText(lab).width;
+    x.fillText(lab, Math.min(W - pr - tw, Math.max(pl - tw / 2, X(t) - tw / 2)), H - fs * 0.6);
   }
   const g = x.createLinearGradient(0, pt, 0, H - pb); g.addColorStop(0, "rgba(43,138,240,.45)"); g.addColorStop(1, "rgba(43,138,240,.02)");
   x.beginPath(); x.moveTo(X(pts[0].ts), Y(0));
   pts.forEach(p => x.lineTo(X(p.ts), Y(p.level_pct))); x.lineTo(X(pts[pts.length - 1].ts), Y(0)); x.closePath();
   x.fillStyle = g; x.fill();
   x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(X(p.ts), Y(p.level_pct)) : x.moveTo(X(p.ts), Y(p.level_pct)));
-  x.strokeStyle = "#5fb0ff"; x.lineWidth = 3.5; x.stroke();
+  x.strokeStyle = "#5fb0ff"; x.lineWidth = 2.2 * dpr; x.stroke();
 }
 $("tanks").addEventListener("click", e => {
   const ed = e.target.closest("[data-edit]");
@@ -248,7 +291,9 @@ document.querySelectorAll(".ranges button").forEach(b => b.onclick = () => {
 function openEdit(node){
   const n = state.nodes.find(x => x.node === node); if (!n) return; editing = node;
   $("dlgTitle").textContent = `Tank settings (node ${node})`;
-  $("dName").value = n.name; $("dLow").value = n.low_pct; $("dCap").value = n.capacity_l || "";
+  $("dName").value = n.pi_name || ""; $("dName").placeholder = n.node_name || `Tank ${node}`;
+  $("dNameHint").textContent = n.node_name ? `Leave empty to use the sensor's own name: "${n.node_name}".` : "Leave empty to use the name set on the sensor with the Tank Tool.";
+  $("dLow").value = n.low_pct; $("dCap").value = n.capacity_l || "";
   $("dlg").showModal();
 }
 $("dCancel").onclick = () => $("dlg").close();

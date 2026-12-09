@@ -17,11 +17,15 @@ echo "== Watershed base station install for user $USER_NAME =="
 pkill -f e22_tx.py 2>/dev/null || true
 
 install -d -m 755 /opt/watershed
-install -m 644 "$SRC/watershed_base.py" "$SRC/dashboard.html" "$SRC/watershed.png" /opt/watershed/
-install -m 755 "$SRC/watershed-app" "$SRC/watershed_update.py" /opt/watershed/
-for f in install.sh remote_access.sh README.md; do [ -f "$SRC/$f" ] && install -m 644 "$SRC/$f" /opt/watershed/; done
+if [ "$SRC" != /opt/watershed ]; then
+  rm -f /opt/watershed/VERSION              # a copy from the repo has none ("dev")
+  cp -a "$SRC"/. /opt/watershed/
+  rm -rf /opt/watershed/__pycache__
+fi
+chmod 755 /opt/watershed/watershed-app /opt/watershed/watershed_update.py
+VERSION=$(cat /opt/watershed/VERSION 2>/dev/null || echo dev)
 install -d -m 755 -o "$USER_NAME" -g "$USER_NAME" /var/lib/watershed
-echo "installed program to /opt/watershed, data in /var/lib/watershed"
+echo "installed Watershed $VERSION to /opt/watershed, data in /var/lib/watershed"
 
 python3 -c "import serial, gpiozero" 2>/dev/null || {
   echo "installing python3-serial and python3-gpiozero..."
@@ -82,6 +86,42 @@ systemctl enable --now watershed-update.timer >/dev/null 2>&1 || true
 echo "service installed and started (systemctl status watershed)"
 echo "auto-update on: checks GitHub every 6 hours (journalctl -u watershed-update)"
 
+# ---- the Tank Tool (comes with each release's Pi package) ----
+TOOL_OK=0
+if [ -x /opt/watershed/tool/WatershedTankTool ]; then
+  command -v esptool >/dev/null || command -v esptool.py >/dev/null || {
+    echo "installing esptool (for putting firmware on the tank node)..."
+    apt-get install -y esptool >/dev/null 2>&1 || { apt-get update -q >/dev/null && apt-get install -y esptool >/dev/null 2>&1; } || echo "!! couldn't install esptool - firmware installs from the Pi won't work"
+  }
+  cat > /etc/systemd/system/watershed-tool.service <<EOF
+[Unit]
+Description=Watershed Tank Tool (plug the tank node into the Pi's USB)
+After=network-online.target
+
+[Service]
+User=$USER_NAME
+Group=$USER_NAME
+SupplementaryGroups=dialout
+Environment=HOME=$USER_HOME
+Environment=WATERSHED_NO_WINDOW=1
+Environment=WATERSHED_NO_AUTOEXIT=1
+WorkingDirectory=/opt/watershed/tool
+ExecStart=/opt/watershed/tool/WatershedTankTool
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable watershed-tool.service >/dev/null
+  systemctl restart watershed-tool.service
+  TOOL_OK=1
+  echo "Tank Tool installed (http://localhost:47615 on the Pi)"
+else
+  echo "Tank Tool: comes with the next automatic update (release package)"
+fi
+
 # time zone, so the dashboard's times are local
 if [ -n "$TZ_WANTED" ] && [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != "$TZ_WANTED" ]; then
   timedatectl set-timezone "$TZ_WANTED" && echo "time zone set to $TZ_WANTED"
@@ -128,8 +168,26 @@ Name=Open full screen
 Exec=$APP --fullscreen
 EOF
   chmod 644 /usr/share/applications/watershed.desktop
+  if [ "$TOOL_OK" = 1 ]; then
+    cat > /usr/share/applications/watershed-tool.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=Watershed Tank Tool
+Comment=Set up, test and update a tank sensor plugged into the Pi's USB
+Exec=$APP --tool
+Icon=/opt/watershed/watershed.png
+Terminal=false
+Categories=Utility;
+StartupWMClass=WatershedTool
+EOF
+    chmod 644 /usr/share/applications/watershed-tool.desktop
+  fi
   if [ -d "$USER_HOME/Desktop" ]; then
     install -m 755 -o "$USER_NAME" -g "$USER_NAME" /usr/share/applications/watershed.desktop "$USER_HOME/Desktop/watershed.desktop"
+    if [ "$TOOL_OK" = 1 ]; then
+      install -m 755 -o "$USER_NAME" -g "$USER_NAME" /usr/share/applications/watershed-tool.desktop "$USER_HOME/Desktop/watershed-tool.desktop"
+      sudo -u "$USER_NAME" gio set "$USER_HOME/Desktop/watershed-tool.desktop" metadata::trusted true 2>/dev/null || true
+    fi
     sudo -u "$USER_NAME" gio set "$USER_HOME/Desktop/watershed.desktop" metadata::trusted true 2>/dev/null || true
   fi
   # double-clicking the desktop icon opens it straight away (no "Execute?" question)
@@ -191,7 +249,12 @@ sleep 2
 systemctl --no-pager --lines=8 status watershed.service || true
 IP=$(hostname -I | awk '{print $1}')
 echo
-echo "== done =="
+# a copy from the repo (scp): fetch the latest release now (adds the Tank Tool and the version)
+if [ "${WATERSHED_UPDATE:-0}" != 1 ]; then
+  systemctl start --no-block watershed-update.service 2>/dev/null && echo "checking GitHub for the latest release now (takes a minute)"
+fi
+echo "== done ($VERSION) =="
 [ "${NEED_REBOOT:-0}" = 1 ] && echo ">> Desktop installed: reboot the Pi now (sudo reboot) and it will start on the Watershed screen."
 echo "Dashboard:  http://$IP:8080   or   http://$(hostname).local:8080"
 echo "On the Pi: Alt+F4 leaves full screen; the Watershed icon (desktop, or menu > Accessories) opens it in a window."
+[ "${TOOL_OK:-0}" = 1 ] && echo "Tank Tool: plug the tank node into the Pi's USB and open 'Watershed Tank Tool' (desktop or menu)."

@@ -283,6 +283,9 @@ func openWindow(url string) {
 
 func openFolder(path string) { exec.Command("explorer", path).Start() }
 
+// Windows uses the esptool.exe from the release
+func systemEsptool() string { return "" }
+
 // open Explorer with the file selected
 func revealFile(path string) {
 	cmd := exec.Command("explorer")

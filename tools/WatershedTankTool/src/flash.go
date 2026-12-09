@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,6 +68,12 @@ func (a *App) findEsptool() (string, error) {
 				return p, nil
 			}
 		}
+	}
+	if p := systemEsptool(); p != "" { // Linux / the Pi
+		return p, nil
+	}
+	if runtime.GOOS != "windows" {
+		return "", fmt.Errorf("esptool isn't installed - on the Pi run: sudo apt install esptool")
 	}
 	a.upd.mu.Lock()
 	m := a.upd.latest

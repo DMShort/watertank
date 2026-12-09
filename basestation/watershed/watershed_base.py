@@ -24,7 +24,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "1.0"
+# release version, stamped into VERSION by the release build ("dev" for a copy from the repo)
+try:
+    VERSION = (Path(__file__).resolve().parent / "VERSION").read_text().strip() or "dev"
+except OSError:
+    VERSION = "dev"
+TOOL = Path("/opt/watershed/tool/WatershedTankTool")
 HERE = Path(__file__).resolve().parent
 # changes whenever the program files change; open dashboards reload when it does
 BUILD = str(int(max((HERE / f).stat().st_mtime for f in ("watershed_base.py", "dashboard.html"))))
@@ -33,7 +38,7 @@ BUILD = str(int(max((HERE / f).stat().st_mtime for f in ("watershed_base.py", "d
 def update_info():
     try:
         u = json.loads((Path(os.environ.get("WATERSHED_DATA", "/var/lib/watershed")) / "update.json").read_text())
-        return {k: u.get(k) for k in ("sha", "date", "message", "installed", "last_check", "status")}
+        return {k: u.get(k) for k in ("tag", "latest", "date", "installed", "last_check", "status")}
     except Exception:
         return None
 DATA = Path(os.environ.get("WATERSHED_DATA", "/var/lib/watershed"))
@@ -205,8 +210,23 @@ def decode_compact(chunk, rssi_on):
     }]
 
 
+def decode_name(chunk):
+    """Name message from a node: 'WN' node len name..."""
+    if len(chunk) < 4 or chunk[:2] != b"WN":
+        return None
+    node, n = chunk[2], chunk[3]
+    raw = chunk[4:4 + n]
+    if not 1 <= node <= 255 or len(raw) != n:
+        return None
+    name = raw.decode("utf-8", "replace").strip()
+    return {"type": "name", "node": node, "name": name}
+
+
 def decode(chunk, rssi_on):
     """Pull tank packets out of one burst from the HAT's serial port."""
+    nm = decode_name(chunk)
+    if nm:
+        return [nm]
     if len(chunk) in (9, 10) and chunk[0] == COMPACT_MAGIC:
         return decode_compact(chunk, rssi_on)
     out = []
@@ -273,6 +293,14 @@ def handle(chunk, hat):
         log(f"unrecognised data from HAT ({len(chunk)} bytes): {chunk[:40].hex(' ')}")
         return
     now = time.time()
+    for p in [p for p in pkts if p.get("type") == "name"]:
+        meta = hat.cfg["nodes"].setdefault(str(p["node"]), {})
+        STATS["last_rx"] = now
+        if meta.get("node_name") != p["name"]:
+            meta["node_name"] = p["name"]
+            save_config(hat.cfg)
+            log(f"node {p['node']} is named \"{p['name']}\"")
+    pkts = [p for p in pkts if p.get("type") != "name"]
     with db() as con:
         for p in pkts:
             con.execute("INSERT INTO readings VALUES (?,?,?,?,?,?,?,?,?)",
@@ -301,7 +329,9 @@ def node_state(cfg):
             first24 = con.execute("SELECT volume_l FROM readings WHERE node=? AND ts>? AND volume_l IS NOT NULL ORDER BY ts LIMIT 1",
                                   (n, time.time() - 86400)).fetchone()
             meta = cfg["nodes"].get(str(n), {})
-            item = {"node": n, "name": meta.get("name") or f"Tank {n}",
+            # a name set here on the Pi wins; otherwise the name set on the node (Tank Tool)
+            item = {"node": n, "name": meta.get("name") or meta.get("node_name") or f"Tank {n}",
+                    "pi_name": meta.get("name") or "", "node_name": meta.get("node_name") or "",
                     "low_pct": meta.get("low_pct", 20), "capacity_l": meta.get("capacity_l") or 0}
             if last:
                 item["last"] = dict(last)
@@ -354,7 +384,7 @@ class Web(BaseHTTPRequestHandler):
             return self.send(200, (HERE / "watershed.png").read_bytes(), "image/png")
         if u.path == "/api/state":
             return self.send(200, {
-                "version": VERSION, "build": BUILD, "update": update_info(),
+                "version": VERSION, "build": BUILD, "update": update_info(), "tool": TOOL.exists(),
                 "now": time.time(), "nodes": node_state(cfg),
                 "hat": hat.status(), "stats": STATS,
                 "events": [{"ts": t, "msg": m} for t, m in EVENTS[-40:]],
