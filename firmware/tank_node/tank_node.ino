@@ -147,7 +147,7 @@ bool txEnabled = true;  // RADIO TX OFF for local tests with no base station
 enum RadioMode : uint8_t { MODE_E22 = 0, MODE_RAW = 1 };
 uint8_t radioMode;
 const uint8_t E22_TX_SYNC = 0x5A;
-bool e22Compact = true;            // RADIO FORMAT COMPACT|FULL (FULL = "WS"+15 bytes)
+bool e22Compact = false;           // RADIO FORMAT COMPACT|FULL (FULL = "WS"+15 bytes, default)
 uint8_t e22Channel;          // 850.125 + channel MHz; 66 = 916.125
 int8_t  txPowerDbm;
 uint16_t txEverySec;         // how often to send over LoRa
@@ -287,7 +287,7 @@ void loadConfig() {
   tankWidthCm = prefs.getFloat("widthCm", DEFAULT_WIDTH_CM);
   txEnabled   = prefs.getBool("txOn", true);
   radioMode   = prefs.getUChar("radioMode", MODE_E22);
-  e22Compact  = prefs.getBool("e22Compact", true);
+  e22Compact  = prefs.getBool("e22Compact", false);
   e22Channel  = prefs.getUChar("e22Ch", DEFAULT_E22_CHANNEL);
   txPowerDbm  = (int8_t)prefs.getChar("txPower", DEFAULT_TX_POWER);
   txEverySec  = prefs.getUShort("txEvery", DEFAULT_TX_EVERY_S);
@@ -325,8 +325,8 @@ size_t e22Frame(const uint8_t* data, size_t n, uint8_t* out) {
   return 8 + n;
 }
 
-// Compact 9-byte reading for the E22 HAT. The HAT's on-air header was only
-// measured with 9-byte messages, so this keeps the frame in that proven shape:
+// Compact 9-byte reading for the E22 HAT (optional; the full 17-byte reading
+// works too once the sync word is right). Layout:
 //   C9 node seq mmLo mmHi volLo volHi pct temp(x2, int8)
 const uint8_t COMPACT_MAGIC = 0xC9;
 
@@ -430,7 +430,7 @@ void printHelp() {
   Serial.println("  RADIO MODE E22|RAW   - E22 = talk to the Pi's E22 HAT (default), RAW = RADIO SET settings");
   Serial.println("  RADIO CHANNEL <n>    - E22 channel, 850.125 + n MHz (66 = 916.125; AU band is 65-77)");
   Serial.println("  RADIO POWER <dBm>    - transmit power 2-20 dBm (default 17)");
-  Serial.println("  RADIO FORMAT COMPACT|FULL - E22 message: 9 bytes (default) or 17 bytes");
+  Serial.println("  RADIO FORMAT COMPACT|FULL - E22 message: 17 bytes (default) or 9 bytes");
   Serial.println("  RADIO RAW <hex>      - test: send these exact bytes on the air");
   Serial.println("  RADIO SWEEP          - test: send with every sync word/preamble/LDRO (5 min)");
   Serial.println("  ID                 - identify (used by the Windows tank tool)");
