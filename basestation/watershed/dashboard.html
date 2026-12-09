@@ -159,6 +159,13 @@ const METRICS = {
 };
 const fmt = (v, d = 0) => v === null || v === undefined || isNaN(v) ? "—" : Number(v).toLocaleString(undefined, {minimumFractionDigits: d, maximumFractionDigits: d});
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+// battery warning: a 12 V battery (anything over 8 V) or a 3.7 V Li-ion cell
+function battState(mv){
+  if (!mv) return "";
+  const v = mv / 1000;
+  if (v > 8) return v < 11.5 ? "crit" : v < 11.9 ? "low" : "";
+  return v < 3.3 ? "crit" : v < 3.5 ? "low" : "";
+}
 function cmpVer(a, b){
   const pa = String(a || "").replace(/^v/, "").split(".").map(Number), pb = String(b || "").replace(/^v/, "").split(".").map(Number);
   for (let i = 0; i < 3; i++){ const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d > 0 ? 1 : -1; }
@@ -211,6 +218,8 @@ function render(){
       if (stale && L.ts) alert = `<div class="alert on bad">No reading for ${ago(L.ts).replace(" ago","")}. Check the tank node.</div>`;
       else if (cls === "crit") alert = `<div class="alert on bad">Very low: under ${fmt(n.low_pct/2)}%</div>`;
       else if (cls === "low") alert = `<div class="alert on warn">Low: under ${fmt(n.low_pct)}%</div>`;
+      else if (battState(L.batt_mv) === "crit") alert = `<div class="alert on bad">Battery flat: ${fmt(L.batt_mv / 1000, 2)} V. Charge or replace it soon.</div>`;
+      else if (battState(L.batt_mv) === "low") alert = `<div class="alert on warn">Battery low: ${fmt(L.batt_mv / 1000, 2)} V</div>`;
       else if (L.ts && pct === null) alert = `<div class="alert on warn">Sensor got no echo on the last reading</div>`;
       return `<div class="tank ${cls} ${n.node === selected ? "sel" : ""}" data-node="${n.node}">
         <div class="viz">${tankSvg(pct, cls)}</div>
@@ -225,7 +234,7 @@ function render(){
             <span>Signal ${bars(L.rssi)}<b>${L.rssi === null || L.rssi === undefined ? "" : L.rssi + " dBm"}</b></span>
             <span>Depth <b>${L.level_mm === null || L.level_mm === undefined ? "—" : fmt(L.level_mm / 10, 1) + " cm"}</b></span>
             <span>Delivered <b>${n.delivery_pct === undefined ? "—" : n.delivery_pct + "%"}</b></span>
-            ${L.batt_mv ? `<span>Battery <b>${fmt(L.batt_mv / 1000, 2)} V</b></span>` : ""}
+            ${L.batt_mv ? `<span>Battery <b class="${battState(L.batt_mv) ? "old" : ""}">${fmt(L.batt_mv / 1000, 2)} V</b></span>` : ""}
             ${n.fw ? `<span>Sensor <b class="${fwOld(n.fw) ? "old" : ""}">v${esc(n.fw)}${fwOld(n.fw) ? " (update)" : ""}</b></span>` : ""}
           </div>
           ${alert}

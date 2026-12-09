@@ -275,7 +275,9 @@ uint16_t readBatteryMv() {
   // factory-calibrated millivolts, averaged (the raw ADC is non-linear near the top)
   uint32_t sum = 0;
   for (int i = 0; i < 8; i++) sum += analogReadMilliVolts(PIN_VBAT);
-  float v = (sum / 8.0f) * vbatRatio;
+  float pinMv = sum / 8.0f;
+  if (pinMv < 150) return 0;   // nothing on the battery sense pin: no battery fitted
+  float v = pinMv * vbatRatio;
   return v > 65000 ? 65000 : (uint16_t)v;
 }
 
