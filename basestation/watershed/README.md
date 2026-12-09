@@ -45,3 +45,13 @@ The radio settings live in `/var/lib/watershed/config.json`:
 After changing them, restart the service.
 
 The node must be in **E22 mode** (the firmware default). The air format is documented in `../E22_PROTOCOL.md`.
+
+## From outside the house (Tailscale)
+
+Tailscale is a free private network: only phones and PCs signed in to your account can see the dashboard. Nothing is opened to the internet.
+
+1. On the Pi: `ssh -t n30vek@192.168.1.228 "sudo bash ~/watershed/remote_access.sh"`, then open the sign-in link it prints.
+2. On Dad's phone: install **Tailscale** from the app store and sign in to the same account.
+3. Open **http://watershed:8080** on the phone, then add it to the home screen.
+
+You can also keep the Pi in your own account and use **Share** in the Tailscale admin page to give Dad's account access to just the Pi.
