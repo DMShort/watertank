@@ -23,6 +23,19 @@ The installer:
 - runs it as the `watershed` systemd service, which restarts it automatically
 - adds the Watershed app (desktop icon and menu entry), opens it full screen at login, and turns on auto-login and no screen blanking
 
+## Automatic updates
+
+Once installed, the Pi checks GitHub 10 minutes after it starts, then every 6 hours. When there's a newer commit to `basestation/watershed/` on `main`, it downloads and installs it. Readings and settings are kept, and open dashboards reload themselves.
+
+If the dashboard doesn't come back after an update, the Pi puts the previous version back and skips that update until a newer one appears. The dashboard's **Base station** box shows the installed version and the last check.
+
+```bash
+journalctl -u watershed-update                        # what the updater did
+sudo python3 /opt/watershed/watershed_update.py       # check now
+sudo python3 /opt/watershed/watershed_update.py --force   # reinstall the latest
+sudo systemctl disable --now watershed-update.timer   # turn auto-update off
+```
+
 ## Handy commands (on the Pi)
 
 ```bash

@@ -188,12 +188,19 @@ function render(){
     ["Packets received", fmt(s.stats.packets) + (s.stats.bad ? ` (${fmt(s.stats.bad)} unreadable)` : "")],
     ["Last packet", ago(s.stats.last_rx)],
     ["Running for", up < 3600 ? Math.round(up/60) + " min" : up < 86400 ? (up/3600).toFixed(1) + " h" : (up/86400).toFixed(1) + " days"],
-    ["Software", "Watershed base " + s.version],
+    ["Software", "Watershed base " + s.version + (s.update && s.update.sha ? ` · ${esc(s.update.sha.slice(0, 7))} (${new Date(s.update.date).toLocaleDateString()})` : "")],
+    ["Auto-update", !s.update ? "not set up" : esc(s.update.status || "—") + (s.update.last_check ? ` · checked ${ago(s.update.last_check)}` : "")],
   ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
   $("events").textContent = s.events.slice().reverse().map(e => new Date(e.ts * 1000).toLocaleTimeString() + "  " + e.msg).join("\n");
 }
 async function refresh(){
-  try{ state = await (await fetch("/api/state")).json(); render(); loadChart(); }
+  try{
+    state = await (await fetch("/api/state")).json();
+    // the Pi updated itself: load the new dashboard
+    if (window.buildSeen && state.build && state.build !== window.buildSeen) { location.reload(); return; }
+    window.buildSeen = window.buildSeen || state.build;
+    render(); loadChart();
+  }
   catch(e){ $("hatDot").className = "dot bad"; $("hatText").textContent = "Can't reach the base station service"; }
 }
 let chartBusy = false;

@@ -18,7 +18,8 @@ pkill -f e22_tx.py 2>/dev/null || true
 
 install -d -m 755 /opt/watershed
 install -m 644 "$SRC/watershed_base.py" "$SRC/dashboard.html" "$SRC/watershed.png" /opt/watershed/
-install -m 755 "$SRC/watershed-app" /opt/watershed/
+install -m 755 "$SRC/watershed-app" "$SRC/watershed_update.py" /opt/watershed/
+for f in install.sh remote_access.sh README.md; do [ -f "$SRC/$f" ] && install -m 644 "$SRC/$f" /opt/watershed/; done
 install -d -m 755 -o "$USER_NAME" -g "$USER_NAME" /var/lib/watershed
 echo "installed program to /opt/watershed, data in /var/lib/watershed"
 
@@ -46,10 +47,40 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
+echo "$USER_NAME" > /var/lib/watershed/install_user
+
+# auto-update from GitHub: 10 min after boot, then every 6 hours
+cat > /etc/systemd/system/watershed-update.service <<EOF
+[Unit]
+Description=Watershed base station auto-update from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=WATERSHED_DATA=/var/lib/watershed
+ExecStart=/usr/bin/python3 /opt/watershed/watershed_update.py
+EOF
+cat > /etc/systemd/system/watershed-update.timer <<EOF
+[Unit]
+Description=Check GitHub for Watershed base station updates
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
 systemctl daemon-reload
 systemctl enable watershed.service >/dev/null
 systemctl restart watershed.service
+systemctl enable --now watershed-update.timer >/dev/null 2>&1 || true
 echo "service installed and started (systemctl status watershed)"
+echo "auto-update on: checks GitHub every 6 hours (journalctl -u watershed-update)"
 
 # time zone, so the dashboard's times are local
 if [ -n "$TZ_WANTED" ] && [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != "$TZ_WANTED" ]; then
@@ -137,7 +168,7 @@ EOF
   fi
   echo "Watershed app added to the desktop and menu; opens full screen at login"
   # open it now too if a desktop session is running (closing any older copy first)
-  if pgrep -u "$USER_NAME" -x labwc >/dev/null || pgrep -u "$USER_NAME" -f wayfire >/dev/null || pgrep -u "$USER_NAME" -x lxsession >/dev/null; then
+  if [ "${WATERSHED_UPDATE:-0}" != 1 ] && { pgrep -u "$USER_NAME" -x labwc >/dev/null || pgrep -u "$USER_NAME" -f wayfire >/dev/null || pgrep -u "$USER_NAME" -x lxsession >/dev/null; }; then
     pkill -u "$USER_NAME" -f 'chromium.*localhost:8080' 2>/dev/null || true
     sleep 1
     RUNTIME="/run/user/$(id -u "$USER_NAME")"

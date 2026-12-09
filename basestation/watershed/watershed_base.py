@@ -26,6 +26,16 @@ from urllib.parse import parse_qs, urlparse
 
 VERSION = "1.0"
 HERE = Path(__file__).resolve().parent
+# changes whenever the program files change; open dashboards reload when it does
+BUILD = str(int(max((HERE / f).stat().st_mtime for f in ("watershed_base.py", "dashboard.html"))))
+
+
+def update_info():
+    try:
+        u = json.loads((Path(os.environ.get("WATERSHED_DATA", "/var/lib/watershed")) / "update.json").read_text())
+        return {k: u.get(k) for k in ("sha", "date", "message", "installed", "last_check", "status")}
+    except Exception:
+        return None
 DATA = Path(os.environ.get("WATERSHED_DATA", "/var/lib/watershed"))
 CONFIG_PATH = DATA / "config.json"
 DB_PATH = DATA / "watershed.db"
@@ -122,8 +132,9 @@ class Hat:
         self.ser.flush()
         time.sleep(0.3)
         r = self.ser.read(64)
-        if len(r) >= 10 and r[0] == 0xC1:
-            return list(r[3:10])
+        i = r.find(bytes([0xC1, 0x00, 0x07]))   # skip any radio data that arrived first
+        if i >= 0 and len(r) >= i + 10:
+            return list(r[i + 3:i + 10])
         raise RuntimeError(f"no config reply ({r.hex(' ') if r else 'nothing'}) - are the M0/M1 jumper caps removed?")
 
     def configure(self):
@@ -343,7 +354,8 @@ class Web(BaseHTTPRequestHandler):
             return self.send(200, (HERE / "watershed.png").read_bytes(), "image/png")
         if u.path == "/api/state":
             return self.send(200, {
-                "version": VERSION, "now": time.time(), "nodes": node_state(cfg),
+                "version": VERSION, "build": BUILD, "update": update_info(),
+                "now": time.time(), "nodes": node_state(cfg),
                 "hat": hat.status(), "stats": STATS,
                 "events": [{"ts": t, "msg": m} for t, m in EVENTS[-40:]],
             })
