@@ -174,7 +174,10 @@ String serialLine;
 // ratio = (R1 + R2) / R2, i.e. how much the real voltage is scaled down.
 // 2.0 is a placeholder (e.g. two equal resistors) - measure with a
 // multimeter against a known voltage and adjust until vbat_mv matches.
+// battery sense divider (R1+R2)/R2: 2.0 = 100k/100k for a 3.7 V Li-ion cell,
+// 4.9 = 390k/100k for a 12 V battery. Set with BATT SET RATIO or POWER SET.
 const float VBAT_DIVIDER_RATIO = 2.0;
+float vbatRatio = VBAT_DIVIDER_RATIO;
 const float ADC_REF_MV = 3300.0;
 const int   ADC_MAX    = 4095;
 
@@ -269,15 +272,18 @@ const char* shapeName(uint8_t s) {
 }
 
 uint16_t readBatteryMv() {
-  int raw = analogRead(PIN_VBAT);
-  float pinMv = (raw / (float)ADC_MAX) * ADC_REF_MV;
-  return (uint16_t)(pinMv * VBAT_DIVIDER_RATIO);
+  // factory-calibrated millivolts, averaged (the raw ADC is non-linear near the top)
+  uint32_t sum = 0;
+  for (int i = 0; i < 8; i++) sum += analogReadMilliVolts(PIN_VBAT);
+  float v = (sum / 8.0f) * vbatRatio;
+  return v > 65000 ? 65000 : (uint16_t)v;
 }
 
 // ---- per-node config (NVS) ----
 void loadConfig() {
   prefs.begin("watershed", false);
   nodeId    = prefs.getUChar("nodeId", DEFAULT_NODE_ID);
+  vbatRatio = prefs.getFloat("vbatRatio", VBAT_DIVIDER_RATIO);
   prefs.getString("name", tankName, sizeof(tankName));
   calEmptyCm = prefs.getFloat("emptyCm", DEFAULT_EMPTY_CM);
   calFullCm  = prefs.getFloat("fullCm", DEFAULT_FULL_CM);
@@ -355,12 +361,18 @@ static int hexNib(char c) {
 // the node's name: 'W' 'N' node len name... (E22 framed in E22 mode)
 void sendName() {
   if (!radioOk || !txEnabled) return;
-  uint8_t p[4 + 20], f[8 + 4 + 20];
-  size_t n = strlen(tankName);
+  // 'W' 'N' node len name... vlen version...  (the version lets the base
+  // station say when newer firmware is out)
+  uint8_t p[4 + 20 + 1 + 16], f[8 + sizeof(p)];
+  size_t n = strlen(tankName), vn = strlen(FW_VERSION);
+  if (vn > 16) vn = 16;
   p[0] = 'W'; p[1] = 'N'; p[2] = nodeId; p[3] = (uint8_t)n;
   memcpy(p + 4, tankName, n);
-  if (radioMode == MODE_E22) radio.transmit(f, e22Frame(p, 4 + n, f));
-  else radio.transmit(p, 4 + n);
+  p[4 + n] = (uint8_t)vn;
+  memcpy(p + 5 + n, FW_VERSION, vn);
+  size_t len = 5 + n + vn;
+  if (radioMode == MODE_E22) radio.transmit(f, e22Frame(p, len, f));
+  else radio.transmit(p, len);
 }
 
 // send one reading over LoRa in the current mode
@@ -385,14 +397,14 @@ void printConfigJson() {
   Serial.printf("@CFG {\"node_id\":%u,\"shape\":\"%s\",\"diam_cm\":%.1f,\"len_cm\":%.1f,"
                 "\"width_cm\":%.1f,\"empty_cm\":%.1f,\"full_cm\":%.1f,\"capacity_l\":%.0f,"
                 "\"freq_mhz\":%.3f,\"sf\":%u,\"bw\":%.1f,\"cr\":%u,\"tx_on\":%s,\"radio_ok\":%s,"
-                "\"radio_mode\":\"%s\",\"e22_channel\":%u,\"tx_power\":%d,\"tx_every_s\":%u,\"name\":\"%s\"}\n",
+                "\"radio_mode\":\"%s\",\"e22_channel\":%u,\"tx_power\":%d,\"tx_every_s\":%u,\"name\":\"%s\",\"vbat_ratio\":%.2f}\n",
                 nodeId, shapeName(tankShape), tankDiamCm, tankLenCm, tankWidthCm,
                 calEmptyCm, calFullCm, capacityL(),
                 radioMode == MODE_E22 ? e22FreqMhz() : loraFreqMhz,
                 radioMode == MODE_E22 ? 11 : loraSf, radioMode == MODE_E22 ? 500.0f : loraBw,
                 radioMode == MODE_E22 ? 5 : loraCr,
                 txEnabled ? "true" : "false", radioOk ? "true" : "false",
-                radioMode == MODE_E22 ? "E22" : "RAW", e22Channel, txPowerDbm, txEverySec, tankName);
+                radioMode == MODE_E22 ? "E22" : "RAW", e22Channel, txPowerDbm, txEverySec, tankName, vbatRatio);
 }
 
 void printConfig() {
@@ -435,6 +447,8 @@ void printHelp() {
   Serial.println("  CAL SHOW           - print current config");
   Serial.println("  NODE SET <id>      - set this node's id (1-255), matches its LoRa/MQTT identity");
   Serial.println("  TANK SET NAME <text>   - name shown on the base station (20 max, blank clears)");
+  Serial.println("  POWER SET LIION|12V    - battery sense divider: 100k/100k cell or 390k/100k 12 V");
+  Serial.println("  BATT SET RATIO <x>     - battery sense divider ratio (R1+R2)/R2, 1-20");
   Serial.println("  TANK SET SHAPE <VERT|HORIZ|RECT> - upright round / lying round / rectangular");
   Serial.println("  TANK SET DIAM <cm>   - inside diameter (VERT, HORIZ)");
   Serial.println("  TANK SET HEIGHT <cm> - water height when full, floor to overflow");
@@ -631,6 +645,14 @@ void handleSerialCommands() {
         runRadioSweep();
       } else if (serialLine == "RADIO LISTEN") {
         runRadioListen();
+      } else if (serialLine.startsWith("BATT SET RATIO ")) {
+        float r = serialLine.substring(15).toFloat();
+        if (r < 1.0f || r > 20.0f) Serial.println("@ERR ratio must be 1-20");
+        else { vbatRatio = r; prefs.putFloat("vbatRatio", vbatRatio); printConfig(); }
+      } else if (serialLine == "POWER SET LIION" || serialLine == "POWER SET 12V") {
+        vbatRatio = (serialLine == "POWER SET 12V") ? 4.9f : 2.0f;   // 390k/100k or 100k/100k
+        prefs.putFloat("vbatRatio", vbatRatio);
+        printConfig();
       } else if (serialLine.startsWith("TANK SET NAME")) {
         // letters, digits, space . _ - (what the tool's command line allows), 20 max
         String nm = rawLine.length() > 14 ? rawLine.substring(14) : String("");

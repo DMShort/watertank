@@ -35,6 +35,30 @@ HERE = Path(__file__).resolve().parent
 BUILD = str(int(max((HERE / f).stat().st_mtime for f in ("watershed_base.py", "dashboard.html"))))
 
 
+LATEST = {"tag": None, "date": None, "notes": "", "checked": None, "error": ""}
+UPDATE_REQUEST = Path(os.environ.get("WATERSHED_DATA", "/var/lib/watershed")) / "update-request"
+
+
+def release_checker():
+    """What's the newest release on GitHub? (for the dashboard; installing
+    is done by watershed-update, which runs as root)"""
+    import urllib.request
+    repo = os.environ.get("WATERSHED_REPO", "DMShort/watertank")
+    while True:
+        try:
+            req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest",
+                                         headers={"User-Agent": "watershed-base/" + VERSION,
+                                                  "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                rel = json.loads(r.read())
+            LATEST.update(tag=rel["tag_name"], date=rel.get("published_at"),
+                          notes=(rel.get("body") or "")[:2000], error="")
+        except Exception as e:
+            LATEST["error"] = str(e)[:200]
+        LATEST["checked"] = time.time()
+        time.sleep(3600)
+
+
 def update_info():
     try:
         u = json.loads((Path(os.environ.get("WATERSHED_DATA", "/var/lib/watershed")) / "update.json").read_text())
@@ -219,7 +243,13 @@ def decode_name(chunk):
     if not 1 <= node <= 255 or len(raw) != n:
         return None
     name = raw.decode("utf-8", "replace").strip()
-    return {"type": "name", "node": node, "name": name}
+    fw = None
+    if len(chunk) > 4 + n:                      # firmware 0.4.13+: vlen version
+        vn = chunk[4 + n]
+        v = chunk[5 + n:5 + n + vn]
+        if len(v) == vn and all(48 <= b <= 57 or b == 46 for b in v):
+            fw = v.decode()
+    return {"type": "name", "node": node, "name": name, "fw": fw}
 
 
 def decode(chunk, rssi_on):
@@ -296,10 +326,17 @@ def handle(chunk, hat):
     for p in [p for p in pkts if p.get("type") == "name"]:
         meta = hat.cfg["nodes"].setdefault(str(p["node"]), {})
         STATS["last_rx"] = now
+        changed = False
         if meta.get("node_name") != p["name"]:
             meta["node_name"] = p["name"]
-            save_config(hat.cfg)
+            changed = True
             log(f"node {p['node']} is named \"{p['name']}\"")
+        if p.get("fw") and meta.get("fw") != p["fw"]:
+            meta["fw"] = p["fw"]
+            changed = True
+            log(f"node {p['node']} runs firmware v{p['fw']}")
+        if changed:
+            save_config(hat.cfg)
     pkts = [p for p in pkts if p.get("type") != "name"]
     with db() as con:
         for p in pkts:
@@ -332,6 +369,7 @@ def node_state(cfg):
             # a name set here on the Pi wins; otherwise the name set on the node (Tank Tool)
             item = {"node": n, "name": meta.get("name") or meta.get("node_name") or f"Tank {n}",
                     "pi_name": meta.get("name") or "", "node_name": meta.get("node_name") or "",
+                    "fw": meta.get("fw") or "",
                     "low_pct": meta.get("low_pct", 20), "capacity_l": meta.get("capacity_l") or 0}
             if last:
                 item["last"] = dict(last)
@@ -385,6 +423,7 @@ class Web(BaseHTTPRequestHandler):
         if u.path == "/api/state":
             return self.send(200, {
                 "version": VERSION, "build": BUILD, "update": update_info(), "tool": TOOL.exists(),
+                "latest": LATEST, "update_requested": UPDATE_REQUEST.exists(),
                 "now": time.time(), "nodes": node_state(cfg),
                 "hat": hat.status(), "stats": STATS,
                 "events": [{"ts": t, "msg": m} for t, m in EVENTS[-40:]],
@@ -425,6 +464,11 @@ class Web(BaseHTTPRequestHandler):
                         return self.send(400, {"error": f"{key} out of range"})
             save_config(cfg)
             return self.send(200, {"ok": True})
+        if u.path == "/api/update/install":
+            # picked up by watershed-update.path, which runs the updater as root
+            UPDATE_REQUEST.write_text(str(time.time()))
+            log("update requested from the dashboard")
+            return self.send(200, {"ok": True})
         if u.path == "/api/hat/reconfigure":
             self.server.hat.configure()
             return self.send(200, self.server.hat.status())
@@ -439,6 +483,7 @@ def main():
     hat = Hat(cfg)
     hat.configure()
     threading.Thread(target=receiver, args=(hat, cfg), daemon=True).start()
+    threading.Thread(target=release_checker, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", int(cfg["http_port"])), Web)
     srv.cfg, srv.hat = cfg, hat
     # SystemExit unwinds serve_forever cleanly (calling srv.shutdown() from this

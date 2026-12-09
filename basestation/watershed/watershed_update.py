@@ -132,6 +132,7 @@ def extract(tgz, out):
 
 def main():
     force = "--force" in sys.argv
+    (DATA / "update-request").unlink(missing_ok=True)   # "Install now" on the dashboard
     st = load_state()
     st["last_check"] = time.time()
     current = installed_version()

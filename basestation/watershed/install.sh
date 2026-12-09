@@ -79,10 +79,24 @@ Persistent=true
 WantedBy=timers.target
 EOF
 
+# "Install now" on the dashboard drops a file; this starts the updater for it
+cat > /etc/systemd/system/watershed-update.path <<EOF
+[Unit]
+Description=Watershed update requested from the dashboard
+
+[Path]
+PathExists=/var/lib/watershed/update-request
+Unit=watershed-update.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 systemctl daemon-reload
 systemctl enable watershed.service >/dev/null
 systemctl restart watershed.service
 systemctl enable --now watershed-update.timer >/dev/null 2>&1 || true
+systemctl enable --now watershed-update.path >/dev/null 2>&1 || true
 echo "service installed and started (systemctl status watershed)"
 echo "auto-update on: checks GitHub every 6 hours (journalctl -u watershed-update)"
 

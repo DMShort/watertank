@@ -138,6 +138,7 @@ type Config struct {
 	TxOn      bool    `json:"tx_on"`
 	RadioOK   bool    `json:"radio_ok"`
 	Name      string  `json:"name"`
+	VbatRatio float64 `json:"vbat_ratio"`
 }
 
 // same maths as the firmware, used for the test's reference comparison
@@ -977,6 +978,13 @@ func (a *App) routes() *http.ServeMux {
 				return
 			}
 			cmds = append(cmds, strings.TrimSpace("TANK SET NAME "+nm))
+		}
+		if pw := strings.ToUpper(str(b, "power")); pw != "" {
+			if pw != "LIION" && pw != "12V" {
+				errOut(w, 400, "bad power source")
+				return
+			}
+			cmds = append(cmds, "POWER SET "+pw)
 		}
 		if s := strings.ToUpper(str(b, "shape")); s != "" {
 			if s != "VERT" && s != "HORIZ" && s != "RECT" {

@@ -17,6 +17,8 @@
   header h1{margin:0;font-size:20px;font-weight:700;letter-spacing:.01em}
   header .sub{color:var(--muted);font-size:13px}
   header .sp{flex:1}
+  .pill{max-width:48vw;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .pill #hatText{overflow:hidden;text-overflow:ellipsis}
   .pill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:var(--panel2);font-size:13px;color:var(--muted)}
   .dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
   .dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(60,207,124,.2)} .dot.bad{background:var(--bad)}
@@ -50,6 +52,11 @@
   .ver{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
   .toolbtn{text-decoration:none;font-size:13px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);padding:6px 12px}
   .kfoot{display:none}
+  .metrics button{background:transparent;border:1px solid transparent;color:var(--muted);padding:4px 10px}
+  .metrics button.on{color:var(--ink);background:var(--panel2);border-color:var(--line)}
+  .updpill{display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(95,176,255,.14);color:var(--accent);font-size:13px;font-weight:600}
+  .updpill button{padding:3px 10px;font-size:12px}
+  .old{color:var(--warn)}
   .row2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
   @media (max-width:900px){.row2{grid-template-columns:1fr}}
   table{width:100%;border-collapse:collapse;font-size:13.5px}
@@ -65,11 +72,12 @@
   dialog .act{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
   .hint{font-size:12px;color:var(--muted);margin:-4px 0 10px}
   /* kiosk: the Pi's own screen */
-  body.kiosk header{padding:12px 26px}
+  body.kiosk header{padding:12px 26px;flex-wrap:nowrap}
+  body.kiosk header .sub{display:none}
   body.kiosk .big{font-size:64px}
   body.kiosk .tank{grid-template-columns:150px 1fr}
   body.kiosk .tanks{grid-template-columns:repeat(auto-fill,minmax(400px,1fr))}
-  body.kiosk .edit, body.kiosk .events-panel, body.kiosk .row2, body.kiosk .toolbtn{display:none}
+  body.kiosk .edit, body.kiosk .events-panel, body.kiosk .row2, body.kiosk .toolbtn, body.kiosk .updpill button{display:none}
   /* the Pi's screen shows everything at once: no page scrolling */
   body.kiosk{height:100vh;overflow:hidden;display:flex;flex-direction:column}
   body.kiosk main{flex:1;min-height:0;max-width:none;width:100%;padding:16px 22px 10px;gap:14px}
@@ -96,6 +104,7 @@
   <span class="ver" id="ver"></span>
   <span class="sp"></span>
   <span class="pill"><span class="dot" id="hatDot"></span><span id="hatText">Base station starting…</span></span>
+  <span class="updpill" id="updPill" hidden></span>
   <a class="toolbtn" id="toolBtn" href="http://localhost:47615/" target="_blank" hidden>Tank Tool</a>
   <span class="clock" id="clock"></span>
 </header>
@@ -103,7 +112,9 @@
   <section class="tanks" id="tanks"><div class="empty">Waiting for the first reading from a tank…</div></section>
 
   <section class="panel chartpanel">
-    <h3><span id="chartTitle">History</span><span class="sp"></span>
+    <h3><span id="chartTitle">History</span>
+      <span class="metrics" id="metrics"><button data-m="level_pct" class="on">Water level</button><button data-m="volume_l">Litres</button><button data-m="temp_c">Water temperature</button><button data-m="batt_mv" hidden>Battery</button></span>
+      <span class="sp"></span>
       <span class="ranges"><button data-h="24" class="on">24 h</button> <button data-h="168">7 days</button> <button data-h="720">30 days</button></span>
     </h3>
     <canvas id="chart" width="1400" height="520"></canvas>
@@ -139,9 +150,22 @@
 const $ = id => document.getElementById(id);
 const kiosk = new URLSearchParams(location.search).has("kiosk");
 if (kiosk) document.body.classList.add("kiosk");
-let state = null, selected = null, hours = 24, editing = null;
+let state = null, selected = null, hours = 24, editing = null, metric = "level_pct";
+const METRICS = {
+  level_pct: {title: "Water level", unit: "%", fixed: [0, 100], step: 25, dec: 0},
+  volume_l:  {title: "Litres", unit: " L", dec: 0},
+  temp_c:    {title: "Water temperature", unit: " °C", dec: 1, pad: 1},
+  batt_mv:   {title: "Battery", unit: " V", dec: 2, scale: 0.001, pad: 0.1},
+};
 const fmt = (v, d = 0) => v === null || v === undefined || isNaN(v) ? "—" : Number(v).toLocaleString(undefined, {minimumFractionDigits: d, maximumFractionDigits: d});
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function cmpVer(a, b){
+  const pa = String(a || "").replace(/^v/, "").split(".").map(Number), pb = String(b || "").replace(/^v/, "").split(".").map(Number);
+  for (let i = 0; i < 3; i++){ const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d > 0 ? 1 : -1; }
+  return 0;
+}
+const latestTag = () => state && state.latest && state.latest.tag;
+const fwOld = fw => !!(latestTag() && fw && cmpVer(latestTag(), fw) > 0);
 const verText = s => !s.version ? "" : /^\d/.test(s.version) ? "v" + s.version : s.version;
 function ago(ts){
   if (!ts) return "never";
@@ -201,6 +225,8 @@ function render(){
             <span>Signal ${bars(L.rssi)}<b>${L.rssi === null || L.rssi === undefined ? "" : L.rssi + " dBm"}</b></span>
             <span>Depth <b>${L.level_mm === null || L.level_mm === undefined ? "—" : fmt(L.level_mm / 10, 1) + " cm"}</b></span>
             <span>Delivered <b>${n.delivery_pct === undefined ? "—" : n.delivery_pct + "%"}</b></span>
+            ${L.batt_mv ? `<span>Battery <b>${fmt(L.batt_mv / 1000, 2)} V</b></span>` : ""}
+            ${n.fw ? `<span>Sensor <b class="${fwOld(n.fw) ? "old" : ""}">v${esc(n.fw)}${fwOld(n.fw) ? " (update)" : ""}</b></span>` : ""}
           </div>
           ${alert}
         </div>
@@ -216,9 +242,24 @@ function render(){
     ["Last packet", ago(s.stats.last_rx)],
     ["Running for", up < 3600 ? Math.round(up/60) + " min" : up < 86400 ? (up/3600).toFixed(1) + " h" : (up/86400).toFixed(1) + " days"],
     ["Software", "Watershed " + esc(verText(s)) + (s.update && s.update.date ? ` (released ${new Date(s.update.date).toLocaleDateString()})` : "")],
+    ["Latest on GitHub", !s.latest || !s.latest.tag ? (s.latest && s.latest.error ? "couldn't check" : "checking…")
+      : esc(s.latest.tag) + (cmpVer(s.latest.tag, s.version) > 0 && /^\d/.test(s.version) ? ` <b style="color:var(--accent)">new</b> <button class="edit" onclick="installUpdate()">Install now</button>` : " (you're up to date)")],
     ["Auto-update", !s.update ? "not set up" : esc(s.update.status || "—") + (s.update.last_check ? ` · checked ${ago(s.update.last_check)}` : "")],
   ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
   $("ver").textContent = verText(s);
+  // newer release on GitHub?
+  const lt = latestTag(), piOld = lt && /^\d/.test(s.version) && cmpVer(lt, s.version) > 0;
+  const nodesOld = s.nodes.filter(n => fwOld(n.fw));
+  const pill = $("updPill");
+  if (piOld){
+    pill.hidden = false;
+    pill.innerHTML = s.update_requested ? `Installing ${esc(lt)}…`
+      : `${esc(lt)} available <button id="updNow">Install now</button>`;
+    const b = $("updNow"); if (b) b.onclick = installUpdate;
+  } else if (nodesOld.length){
+    pill.hidden = false;
+    pill.textContent = `Sensor firmware ${lt} available: install it with the Tank Tool`;
+  } else pill.hidden = true;
   $("kfoot").innerHTML = `<span>Last packet <b>${ago(s.stats.last_rx)}</b></span>`
     + `<span>Packets <b>${fmt(s.stats.packets)}</b></span>`
     + `<span>${hat.ok ? "LoRa " + fmt(hat.freq_mhz, 3) + " MHz" : "LoRa HAT: " + esc(hat.error || "not set up")}</span>`
@@ -242,7 +283,8 @@ async function loadChart(){
   try{
     const rows = await (await fetch(`/api/history?node=${selected}&hours=${hours}`)).json();
     const n = state.nodes.find(x => x.node === selected);
-    $("chartTitle").textContent = `History: ${n ? n.name : "tank " + selected}`;
+    $("chartTitle").textContent = n ? n.name : "Tank " + selected;
+    $("metrics").querySelector('[data-m="batt_mv"]').hidden = !rows.some(r => r.batt_mv);
     drawChart(rows);
   }finally{ chartBusy = false; }
 }
@@ -259,12 +301,28 @@ function drawChart(rows){
   const pl = Math.round(fs * 3.4), pr = Math.round(fs * 0.8), pt = Math.round(fs * 0.8), pb = Math.round(fs * 2.4);
   x.clearRect(0, 0, W, H);
   x.font = `${fs}px Segoe UI, sans-serif`; x.fillStyle = "#8ea3b8";
-  const pts = rows.filter(r => r.level_pct !== null);
-  if (pts.length < 2){ x.fillText("Not enough readings yet for a chart.", pl, H / 2); return; }
+  const M = METRICS[metric], sc = M.scale || 1;
+  const pts = rows.filter(r => r[metric] !== null && r[metric] !== undefined && (metric !== "batt_mv" || r[metric] > 0))
+                  .map(r => ({ts: r.ts, v: r[metric] * sc}));
+  if (pts.length < 2){ x.fillText(`Not enough ${M.title.toLowerCase()} readings yet for a chart.`, pl, H / 2); return; }
+  // y range: fixed for level, otherwise the data's range with a little room
+  let lo, hi;
+  if (M.fixed){ [lo, hi] = M.fixed; }
+  else {
+    lo = Math.min(...pts.map(p => p.v)); hi = Math.max(...pts.map(p => p.v));
+    const pad = Math.max(M.pad || 0, (hi - lo) * 0.1);
+    lo -= pad; hi += pad;
+    if (metric === "volume_l"){ lo = 0; const n = state.nodes.find(q => q.node === selected); const cap = n && (n.capacity_l || n.est_capacity_l); if (cap) hi = Math.max(hi, cap); }
+  }
+  if (hi - lo < 1e-6) hi = lo + 1;
   const t1 = Date.now() / 1000, t0 = t1 - hours * 3600;
-  const X = t => pl + (t - t0) / (t1 - t0) * (W - pl - pr), Y = v => pt + (1 - v / 100) * (H - pt - pb);
+  const X = t => pl + (t - t0) / (t1 - t0) * (W - pl - pr), Y = v => pt + (1 - (v - lo) / (hi - lo)) * (H - pt - pb);
   x.strokeStyle = "#253b52"; x.lineWidth = 1;
-  for (let v = 0; v <= 100; v += 25){ x.beginPath(); x.moveTo(pl, Y(v)); x.lineTo(W - pr, Y(v)); x.stroke(); x.fillText(v + "%", 6 * dpr, Y(v) + fs * 0.35); }
+  for (let i = 0; i <= 4; i++){
+    const v = lo + (hi - lo) * i / 4;
+    x.beginPath(); x.moveTo(pl, Y(v)); x.lineTo(W - pr, Y(v)); x.stroke();
+    x.fillText(fmt(v, metric === "volume_l" ? 0 : M.dec) + (metric === "volume_l" ? "" : M.unit.trim()), 6 * dpr, Y(v) + fs * 0.35);
+  }
   const ticks = hours <= 24 ? 6 : hours <= 168 ? 7 : 6;
   for (let i = 0; i <= ticks; i++){
     const t = t0 + (t1 - t0) * i / ticks, d = new Date(t * 1000);
@@ -272,18 +330,22 @@ function drawChart(rows){
     const tw = x.measureText(lab).width;
     x.fillText(lab, Math.min(W - pr - tw, Math.max(pl - tw / 2, X(t) - tw / 2)), H - fs * 0.6);
   }
-  const g = x.createLinearGradient(0, pt, 0, H - pb); g.addColorStop(0, "rgba(43,138,240,.45)"); g.addColorStop(1, "rgba(43,138,240,.02)");
-  x.beginPath(); x.moveTo(X(pts[0].ts), Y(0));
-  pts.forEach(p => x.lineTo(X(p.ts), Y(p.level_pct))); x.lineTo(X(pts[pts.length - 1].ts), Y(0)); x.closePath();
+  const rgb = metric === "temp_c" ? "240,165,60" : metric === "batt_mv" ? "60,207,124" : "43,138,240";
+  const g = x.createLinearGradient(0, pt, 0, H - pb); g.addColorStop(0, `rgba(${rgb},.40)`); g.addColorStop(1, `rgba(${rgb},.02)`);
+  x.beginPath(); x.moveTo(X(pts[0].ts), Y(lo));
+  pts.forEach(p => x.lineTo(X(p.ts), Y(p.v))); x.lineTo(X(pts[pts.length - 1].ts), Y(lo)); x.closePath();
   x.fillStyle = g; x.fill();
-  x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(X(p.ts), Y(p.level_pct)) : x.moveTo(X(p.ts), Y(p.level_pct)));
-  x.strokeStyle = "#5fb0ff"; x.lineWidth = 2.2 * dpr; x.stroke();
+  x.beginPath(); pts.forEach((p, i) => i ? x.lineTo(X(p.ts), Y(p.v)) : x.moveTo(X(p.ts), Y(p.v)));
+  x.strokeStyle = `rgb(${rgb})`; x.lineWidth = 2.2 * dpr; x.stroke();
 }
 $("tanks").addEventListener("click", e => {
   const ed = e.target.closest("[data-edit]");
   if (ed){ openEdit(+ed.dataset.edit); return; }
   const t = e.target.closest(".tank"); if (!t) return;
   selected = +t.dataset.node; render(); loadChart();
+});
+document.querySelectorAll(".metrics button").forEach(b => b.onclick = () => {
+  metric = b.dataset.m; document.querySelectorAll(".metrics button").forEach(o => o.classList.toggle("on", o === b)); drawChart(lastRows);
 });
 document.querySelectorAll(".ranges button").forEach(b => b.onclick = () => {
   hours = +b.dataset.h; document.querySelectorAll(".ranges button").forEach(o => o.classList.toggle("on", o === b)); loadChart();
@@ -303,7 +365,20 @@ $("dSave").onclick = async () => {
   if (!r.ok){ alert((await r.json()).error || "Couldn't save"); return; }
   $("dlg").close(); refresh();
 };
+async function installUpdate(){
+  if (!confirm(`Install ${latestTag()} now? The dashboard restarts and reloads by itself in a minute or two.`)) return;
+  await fetch("/api/update/install", {method: "POST", body: "{}"}); refresh();
+}
 $("reconf").onclick = async () => { await fetch("/api/hat/reconfigure", {method: "POST", body: "{}"}); refresh(); };
+// the Pi's own screen: switch between the charts by itself (a tap stops it for 5 minutes)
+let lastTap = 0;
+document.addEventListener("pointerdown", () => { lastTap = Date.now(); });
+if (kiosk) setInterval(() => {
+  if (Date.now() - lastTap < 300000) return;
+  const order = ["level_pct", "temp_c", "volume_l"], i = order.indexOf(metric);
+  const b = document.querySelector(`.metrics button[data-m="${order[(i + 1) % order.length]}"]`);
+  if (b && !b.hidden) b.onclick();
+}, 15000);
 setInterval(() => { $("clock").textContent = new Date().toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}); }, 1000);
 refresh(); setInterval(refresh, 10000);
 </script>
