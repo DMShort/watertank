@@ -19,6 +19,10 @@ pkill -f e22_tx.py 2>/dev/null || true
 install -d -m 755 /opt/watershed
 if [ "$SRC" != /opt/watershed ]; then
   rm -f /opt/watershed/VERSION              # a copy from the repo has none ("dev")
+  # a running program can't be overwritten ("Text file busy"): stop the Tank
+  # Tool and unlink the old binary first (the service is restarted below)
+  systemctl stop watershed-tool.service 2>/dev/null || true
+  rm -f /opt/watershed/tool/WatershedTankTool
   cp -a "$SRC"/. /opt/watershed/
   rm -rf /opt/watershed/__pycache__
 fi
