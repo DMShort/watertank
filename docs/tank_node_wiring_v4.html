@@ -448,6 +448,21 @@
     </div>
   </div>
 
+  <h2 id="enclosure">In the enclosure (enclosure/watershed_enclosure.scad)</h2>
+  <div class="card">
+    <p>Mount the tank box upright: cable glands along the <b>bottom</b> wall, antenna on <b>top</b>, lid (with the OLED window) facing you. Each cable gets its own gland, labelled on the box:</p>
+    <table style="width:100%;border-collapse:collapse">
+      <tr><th align="left">Gland</th><th align="left">Size</th><th align="left">Cable</th><th align="left">Goes to</th></tr>
+      <tr><td><b>BATT</b></td><td>PG7</td><td>2-core, from the weatherproof 2-pin plug</td><td>fuse → buck IN, and the battery divider to GPIO4</td></tr>
+      <tr><td><b>PUMP</b></td><td>PG7</td><td>3-core control lead to the pump switch box</td><td>GPIO38 (pump signal), +12 V, GND</td></tr>
+      <tr><td><b>FLOW</b></td><td>PG7</td><td>3-core flow-meter lead</td><td>GPIO39 (pulse), 5 V, GND</td></tr>
+      <tr><td><b>LEVEL</b></td><td>PG7</td><td>JSN-SR04T transducer cable (pass the plug through before fitting the gland nut)</td><td>JSN driver board, mounted in its cradle inside</td></tr>
+      <tr><td><b>TEMP</b></td><td>PG7</td><td>DS18B20 probe lead</td><td>DS18B20 DQ + 4.7 kΩ pull-up</td></tr>
+      <tr><td><b>Top</b></td><td>SMA</td><td>IPEX → SMA bulkhead pigtail</td><td>external antenna, outside, pointing up</td></tr>
+    </table>
+    <p>Inside: the Heltec sits on headers on the 70 × 50 mm proto board (four M2 screws into the standoffs); the buck and the JSN driver board are held in their cradles with cable ties through the floor slots. Leave the 2 mm drain hole at the bottom open. The pump switch box has PG9 glands for <b>12V IN</b> and <b>PUMP</b> and a PG7 for <b>CTRL</b> (the lead from the tank box's PUMP gland).</p>
+  </div>
+
   <div class="warn">
     <b>Before the first power-up:</b> fit the LoRa antenna, because transmitting without one can damage the amplifier. The V4 talks over the ESP32-S3's own USB. If the Tank Tool can't see it, hold the <b>PRG</b> button while plugging in the USB cable. This drawing and the V4 firmware are for the first test board. Pin use and the amplifier settings get confirmed when it arrives.
   </div>
