@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watershed Tank Node – Heltec V4 Full Wiring</title>
+<style>
+  :root{
+    --ink:#1d2430; --muted:#5d6675; --line:#d9dde4; --paper:#fbfaf7; --panel:#ffffff;
+    --v5:#d0342c; --v33:#e08a00; --gnd:#2b2f36; --trig:#1f6fd1; --echo:#1a9a5a;
+    --sda:#7a3fc4; --scl:#0f8f9c; --dq:#c2399a; --vbat:#8a5a12; --rf:#6b7280; --pump:#0b7a75; --flow:#b8860b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1120px;margin:0 auto;padding:28px 20px 48px}
+  h1{font-size:24px;margin:0 0 2px;letter-spacing:-.01em}
+  .sub{color:var(--muted);margin:0 0 18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  svg{width:100%;height:auto;display:block}
+  svg text{font-family:inherit}
+  .legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 4px 0;font-size:13px;color:var(--muted)}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .legend i{display:inline-block;width:22px;height:3px;border-radius:2px}
+  h2{font-size:17px;margin:28px 0 10px}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:14px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{background:#f3f4f6;font-weight:600}
+  tr:last-child td{border-bottom:none}
+  code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em;background:#f1f2f4;padding:1px 5px;border-radius:4px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media (max-width:820px){.grid{grid-template-columns:1fr}}
+  ul{margin:0;padding-left:20px}
+  li{margin:4px 0}
+  .warn{border-left:4px solid var(--v5);background:#fff5f4;padding:10px 14px;border-radius:6px;margin-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Watershed tank node on the Heltec V4: full wiring</h1>
+  <p class="sub">Heltec WiFi LoRa 32 <b>V4</b> (standard ESP32-S3R2 version, not the R8) with JSN-SR04T level sensor, DS18B20 temperature probe and 12 V battery sense, powered from a 12 V battery through a weatherproof plug, plus <b>pump control</b> (a plug to the pump switch box) and a <b>flow meter</b> plug. The OLED is the V4's own, so there's nothing to wire for it. Pins match the V4 build of <code>firmware/tank_node/tank_node.ino</code> (branch <code>heltec-v4</code>). The pump switch box is the same as for the V2.</p>
+
+  <div class="card">
+  <svg viewBox="0 0 1010 860" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wiring schematic of the tank node">
+    <defs>
+      <g id="gnd"><line x1="0" y1="0" x2="0" y2="6" stroke="#2b2f36" stroke-width="2"/><line x1="-11" y1="6" x2="11" y2="6" stroke="#2b2f36" stroke-width="2"/><line x1="-7" y1="10" x2="7" y2="10" stroke="#2b2f36" stroke-width="2"/><line x1="-3" y1="14" x2="3" y2="14" stroke="#2b2f36" stroke-width="2"/></g>
+    </defs>
+    <style>
+      .w{fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+      .box{fill:#f7f8fa;stroke:#1d2430;stroke-width:1.6}
+      .board{fill:#eef4ec;stroke:#1d2430;stroke-width:1.8}
+      .res{fill:#fff;stroke:#1d2430;stroke-width:1.6}
+      .pin{font-size:12px;fill:#1d2430;font-weight:600}
+      .lbl{font-size:12px;fill:#5d6675}
+      .val{font-size:12.5px;fill:#1d2430;font-weight:600}
+      .ttl{font-size:15px;font-weight:700;fill:#1d2430}
+      .dot{fill:#1d2430}
+    </style>
+
+    <!-- ===== Heltec board ===== -->
+    <rect class="board" x="430" y="140" width="240" height="470" rx="10"/>
+    <text class="ttl" x="550" y="415" text-anchor="middle">Heltec WiFi LoRa 32 V4</text>
+    <text class="lbl" x="550" y="434" text-anchor="middle">ESP32-S3 + SX1262 + LoRa amplifier</text>
+    <text class="lbl" x="550" y="470" text-anchor="middle">5V pin fed through the SS34 diode</text>
+    <text class="lbl" x="550" y="488" text-anchor="middle">(USB can stay plugged in)</text>
+    <!-- bottom pins -->
+    <g class="pin" text-anchor="middle"><text x="590" y="600">GPIO38</text><text x="642" y="586">GPIO39</text></g>
+    <!-- left pins -->
+    <g class="pin"><text x="440" y="204">5V</text><text x="440" y="254">GND</text><text x="440" y="324">GPIO47</text><text x="440" y="394">GPIO48</text><text x="440" y="544">GPIO4 (ADC1)</text></g>
+    <!-- right pins -->
+    <g class="pin" text-anchor="end"><text x="660" y="204">3V3</text><text x="660" y="254">GND</text><text x="660" y="534">GPIO6</text></g>
+
+    <!-- antenna -->
+    <path class="w" stroke="var(--rf)" d="M550 140 V96 M550 96 L534 70 M550 96 L566 70 M550 96 V68"/>
+    <text class="val" x="576" y="82">LoRa antenna (915 MHz)</text>
+    <text class="lbl" x="576" y="98">fit before powering up</text>
+
+    <!-- ===== JSN-SR04T ===== -->
+    <circle cx="140" cy="108" r="22" fill="#fff" stroke="#1d2430" stroke-width="1.6"/>
+    <circle cx="140" cy="108" r="11" fill="#e5e7eb" stroke="#1d2430" stroke-width="1.2"/>
+    <line x1="140" y1="130" x2="140" y2="170" stroke="#1d2430" stroke-width="2" stroke-dasharray="4 3"/>
+    <text class="lbl" x="172" y="98">waterproof transducer</text>
+    <text class="lbl" x="172" y="114">(tank lid, facing down)</text>
+    <rect class="box" x="50" y="170" width="180" height="250" rx="8"/>
+    <text class="ttl" x="62" y="296">JSN-SR04T</text>
+    <text class="lbl" x="62" y="314">driver board</text>
+    <g class="pin" text-anchor="end"><text x="222" y="204">5V</text><text x="222" y="254">GND</text><text x="222" y="324">Trig</text><text x="222" y="394">Echo</text></g>
+
+    <!-- JSN wires -->
+    <path class="w" stroke="var(--v5)" d="M230 200 H400"/>
+    <path class="w" stroke="var(--gnd)" d="M230 250 H430"/>
+    <path class="w" stroke="var(--trig)" d="M230 320 H430"/>
+    <path class="w" stroke="var(--echo)" d="M230 390 H250 M290 390 H430 M310 390 V400 M310 440 V448"/>
+    <rect class="res" x="250" y="383" width="40" height="14" rx="2"/>
+    <text class="val" x="270" y="376" text-anchor="middle">1 kΩ</text>
+    <rect class="res" x="303" y="400" width="14" height="40" rx="2"/>
+    <text class="val" x="324" y="424">2 kΩ</text>
+    <circle class="dot" cx="310" cy="390" r="4"/>
+    <use href="#gnd" x="310" y="448"/>
+    <text class="lbl" x="298" y="444" text-anchor="end">divider: 5 V echo → 3.3 V</text>
+
+    <!-- ===== 12 V battery side: battery, fuse, weatherproof plug ===== -->
+    <rect x="8" y="588" width="168" height="176" rx="8" fill="#f6f7f9" stroke="#9aa3b0" stroke-width="1.4" stroke-dasharray="6 4"/>
+    <text class="lbl" x="16" y="756">at the battery</text>
+    <!-- battery symbol -->
+    <g stroke="#1d2430" stroke-width="2.4">
+      <line x1="88" y1="676" x2="132" y2="676"/><line x1="100" y1="688" x2="120" y2="688" stroke-width="4"/>
+      <line x1="88" y1="700" x2="132" y2="700"/><line x1="100" y1="712" x2="120" y2="712" stroke-width="4"/>
+    </g>
+    <text class="val" x="138" y="681">+</text>
+    <text class="val" x="40" y="692" text-anchor="middle">12 V</text>
+    <text class="lbl" x="40" y="708" text-anchor="middle">battery</text>
+    <!-- + : battery -> fuse -> plug pin 1 -->
+    <path class="w" stroke="var(--v5)" d="M110 676 V656 M110 620 V606"/>
+    <rect class="res" x="103" y="620" width="14" height="36" rx="3"/>
+    <line x1="110" y1="624" x2="110" y2="652" stroke="#1d2430" stroke-width="1.4"/>
+    <text class="val" x="124" y="636">FUSE</text>
+    <text class="lbl" x="124" y="651">1 A</text>
+    <!-- - : battery -> plug pin 2 -->
+    <path class="w" stroke="var(--gnd)" d="M110 712 V740 H70 V606"/>
+
+    <!-- the weatherproof 2-pin plug -->
+    <rect x="50" y="570" width="80" height="36" rx="6" fill="#2b2f36" stroke="#1d2430" stroke-width="1.6"/>
+    <line x1="50" y1="588" x2="130" y2="588" stroke="#f3c623" stroke-width="2"/>
+    <circle cx="70" cy="588" r="4" fill="#fff"/><circle cx="110" cy="588" r="4" fill="#fff"/>
+    <text x="70" y="582" font-size="9.5" fill="#fff" text-anchor="middle">2</text>
+    <text x="110" y="582" font-size="9.5" fill="#fff" text-anchor="middle">1</text>
+    <text class="val" x="140" y="584" style="paint-order:stroke;stroke:#fff;stroke-width:5px">weatherproof 2-pin plug</text>
+
+    <!-- node side of the plug: pin 1 = +12 V up to the rail, pin 2 = GND -->
+    <path class="w" stroke="var(--v5)" d="M110 570 V478 H380 V488"/>
+    <path class="w" stroke="var(--gnd)" d="M70 570 V540 H30 V548"/>
+    <use href="#gnd" x="30" y="548"/>
+    <text class="lbl" x="250" y="470" text-anchor="middle">+12 V from the plug (12–14.6 V)</text>
+
+    <!-- sense divider R1 390k / R2 100k / 100 nF to GPIO4 -->
+    <rect class="res" x="373" y="488" width="14" height="40" rx="2"/>
+    <text class="val" x="366" y="506" text-anchor="end">R1</text><text class="lbl" x="366" y="521" text-anchor="end">390k</text>
+    <path class="w" stroke="var(--vbat)" d="M380 528 V552 M380 540 H394 A6 6 0 0 1 406 540 H430 M380 540 H330 V563 M330 571 V600 M380 592 V600"/>
+    <circle class="dot" cx="380" cy="540" r="4"/>
+    <rect class="res" x="373" y="552" width="14" height="40" rx="2"/>
+    <text class="val" x="366" y="570" text-anchor="end">R2</text><text class="lbl" x="366" y="585" text-anchor="end">100k</text>
+    <g stroke="#1d2430" stroke-width="2.4"><line x1="318" y1="563" x2="342" y2="563"/><line x1="318" y1="571" x2="342" y2="571"/></g>
+    <text class="val" x="330" y="556" text-anchor="middle">100 nF</text>
+    <use href="#gnd" x="330" y="600"/>
+    <use href="#gnd" x="380" y="600"/>
+
+    <!-- rail down through the diode to the buck converter -->
+    <circle class="dot" cx="230" cy="478" r="4"/>
+    <path class="w" stroke="var(--v5)" d="M230 478 V596 M230 624 V640"/>
+    <polygon points="219,596 241,596 230,616" fill="#1d2430"/>
+    <line x1="218" y1="620" x2="242" y2="620" stroke="#1d2430" stroke-width="3"/>
+    <text class="val" x="246" y="606">1N5819</text>
+    <text class="lbl" x="246" y="621">reverse-polarity</text>
+
+    <!-- buck converter -->
+    <rect class="box" x="190" y="640" width="200" height="96" rx="8"/>
+    <text class="ttl" x="290" y="680" text-anchor="middle">12 V → 5 V buck</text>
+    <text class="lbl" x="290" y="697" text-anchor="middle">set to 5.2 V before connecting</text>
+    <g class="pin"><text x="200" y="658">IN+</text><text x="200" y="728">IN−</text><text x="380" y="658" text-anchor="end">OUT+</text><text x="380" y="728" text-anchor="end">OUT−</text></g>
+    <path class="w" stroke="var(--gnd)" d="M230 736 V750 M350 736 V750"/>
+    <use href="#gnd" x="230" y="750"/>
+    <use href="#gnd" x="350" y="750"/>
+
+    <!-- 5 V out: OUT+ up the right-hand side to the 5 V line (JSN 5V / Heltec 5V) -->
+    <path class="w" stroke="var(--v5)" d="M350 640 V626 H400 V546 A6 6 0 0 0 400 534 V396 A6 6 0 0 0 400 384 V326 A6 6 0 0 0 400 314 V256 A6 6 0 0 0 400 244 V200 H404 M426 200 H430"/>
+    <circle class="dot" cx="400" cy="200" r="4"/>
+    <polygon points="406,192 406,208 422,200" fill="#1d2430"/>
+    <line x1="424" y1="191" x2="424" y2="209" stroke="#1d2430" stroke-width="3"/>
+    <text class="val" x="414" y="184" text-anchor="middle">SS34</text>
+    <text class="lbl" x="394" y="640" text-anchor="end">+5.2 V</text>
+
+    <!-- ===== pump control + flow meter plugs ===== -->
+    <!-- 5 V tap for the flow meter -->
+    <circle class="dot" cx="400" cy="626" r="4"/>
+    <path class="w" stroke="var(--v5)" d="M400 626 H584 A6 6 0 0 1 596 626 H636 A6 6 0 0 1 648 626 H760 V720"/>
+    <!-- GPIO38 -> 1k -> pump control plug pin 1 -->
+    <path class="w" stroke="var(--pump)" d="M590 610 V620 M590 632 V660 M590 690 V720"/>
+    <rect class="res" x="583" y="660" width="14" height="30" rx="2"/>
+    <text class="val" x="578" y="674" text-anchor="end">1 kΩ</text>
+    <!-- GPIO39 <- 10k <- flow signal, 20k to GND -->
+    <path class="w" stroke="var(--flow)" d="M642 610 V620 M642 632 V668 M642 698 V720 M642 646 H680 V652"/>
+    <circle class="dot" cx="642" cy="646" r="4"/>
+    <rect class="res" x="635" y="668" width="14" height="30" rx="2"/>
+    <text class="val" x="630" y="688" text-anchor="end">10k</text>
+    <rect class="res" x="673" y="652" width="14" height="30" rx="2"/>
+    <text class="val" x="692" y="668">20k</text>
+    <path class="w" stroke="var(--gnd)" d="M680 682 V690"/>
+    <use href="#gnd" x="680" y="690"/>
+
+    <!-- pump control plug (2-pin) -->
+    <rect x="540" y="720" width="80" height="36" rx="6" fill="#2b2f36" stroke="#1d2430" stroke-width="1.6"/>
+    <line x1="540" y1="738" x2="620" y2="738" stroke="#f3c623" stroke-width="2"/>
+    <circle cx="560" cy="738" r="4" fill="#fff"/><circle cx="590" cy="738" r="4" fill="#fff"/>
+    <text x="590" y="752" font-size="9.5" fill="#fff" text-anchor="middle">1</text>
+    <text x="560" y="752" font-size="9.5" fill="#fff" text-anchor="middle">2</text>
+    <path class="w" stroke="var(--gnd)" d="M560 720 V700 H524"/>
+    <use href="#gnd" x="524" y="700"/>
+    <path class="w" stroke="var(--pump)" d="M590 756 V780"/><path class="w" stroke="var(--gnd)" d="M560 756 V780"/>
+    <text class="val" x="532" y="772" text-anchor="end">PUMP plug (2-pin)</text>
+    <text class="lbl" x="532" y="788" text-anchor="end">to the pump switch box</text>
+
+    <!-- flow meter plug (3-pin) -->
+    <rect x="626" y="720" width="150" height="36" rx="6" fill="#2b2f36" stroke="#1d2430" stroke-width="1.6"/>
+    <line x1="626" y1="738" x2="776" y2="738" stroke="#f3c623" stroke-width="2"/>
+    <circle cx="642" cy="738" r="4" fill="#fff"/><circle cx="700" cy="738" r="4" fill="#fff"/><circle cx="760" cy="738" r="4" fill="#fff"/>
+    <text x="642" y="752" font-size="9.5" fill="#fff" text-anchor="middle">1</text>
+    <text x="700" y="752" font-size="9.5" fill="#fff" text-anchor="middle">2</text>
+    <text x="760" y="752" font-size="9.5" fill="#fff" text-anchor="middle">3</text>
+    <path class="w" stroke="var(--gnd)" d="M700 720 V700 H730"/>
+    <use href="#gnd" x="730" y="700"/>
+    <path class="w" stroke="var(--flow)" d="M642 756 V780"/><path class="w" stroke="var(--gnd)" d="M700 756 V780"/><path class="w" stroke="var(--v5)" d="M760 756 V780"/>
+    <text class="val" x="786" y="772">FLOW plug (3-pin)</text>
+    <text class="lbl" x="786" y="788">yellow · black · red to the flow meter</text>
+
+    <!-- optional solar (note) -->
+    <rect x="806" y="640" width="190" height="118" rx="8" fill="none" stroke="#9aa3b0" stroke-width="1.4" stroke-dasharray="6 4"/>
+    <text class="val" x="816" y="662">Optional: solar</text>
+    <text class="lbl" x="816" y="682">10–20 W panel → charge</text>
+    <text class="lbl" x="816" y="698">controller → battery.</text>
+    <text class="lbl" x="816" y="718">With a pump, use 30 W+</text>
+    <text class="lbl" x="816" y="734">and a 20 Ah+ battery.</text>
+
+    <!-- ===== Right side rails ===== -->
+    <path class="w" stroke="var(--v33)" d="M670 200 H720 V470 H830"/>
+    <path class="w" stroke="var(--gnd)" d="M670 250 H745 V590 H830"/>
+
+    <!-- onboard OLED (nothing to wire) -->
+    <rect x="790" y="170" width="190" height="200" rx="8" fill="#f6f7f9" stroke="#9aa3b0" stroke-width="1.4" stroke-dasharray="6 4"/>
+    <rect x="829" y="196" width="112" height="62" rx="3" fill="#0f172a"/>
+    <text x="839" y="222" font-size="10.5" fill="#7dd3fc" font-family="ui-monospace,Consolas,monospace">Level: 72 %</text>
+    <text x="839" y="238" font-size="10.5" fill="#7dd3fc" font-family="ui-monospace,Consolas,monospace">Temp:  21.4 C</text>
+    <text class="ttl" x="885" y="290" text-anchor="middle">Onboard OLED</text>
+    <text class="lbl" x="885" y="308" text-anchor="middle">built into the V4:</text>
+    <text class="lbl" x="885" y="324" text-anchor="middle">nothing to wire.</text>
+    <text class="lbl" x="885" y="340" text-anchor="middle">Use a clear-lid box.</text>
+
+    <!-- DS18B20 -->
+    <path class="w" stroke="var(--dq)" d="M670 530 H739 A6 6 0 0 1 751 530 H830"/>
+    <rect class="res" x="763" y="482" width="14" height="36" rx="2"/>
+    <path class="w" stroke="var(--v33)" d="M770 470 V482"/>
+    <path class="w" stroke="var(--dq)" d="M770 518 V530"/>
+    <circle class="dot" cx="770" cy="470" r="4"/>
+    <circle class="dot" cx="770" cy="530" r="4"/>
+    <text class="val" x="784" y="498">4.7 kΩ</text>
+    <text class="lbl" x="784" y="513">pull-up</text>
+    <rect class="box" x="830" y="440" width="150" height="170" rx="8"/>
+    <g class="pin"><text x="838" y="474">VDD</text><text x="838" y="534">DQ</text><text x="838" y="594">GND</text></g>
+    <text class="ttl" x="905" y="500" text-anchor="middle">DS18B20</text>
+    <text class="lbl" x="905" y="518" text-anchor="middle">waterproof probe</text>
+    <g font-size="11.5">
+      <circle cx="880" cy="551" r="5" fill="#d0342c"/><text x="890" y="555" fill="#5d6675">red = VDD</text>
+      <circle cx="880" cy="569" r="5" fill="#e6c200"/><text x="890" y="573" fill="#5d6675">yellow = DQ</text>
+      <circle cx="880" cy="587" r="5" fill="#2b2f36"/><text x="890" y="591" fill="#5d6675">black = GND</text>
+    </g>
+
+    <!-- pin dots on board -->
+    <g class="dot">
+      <circle cx="430" cy="200" r="3.5"/><circle cx="430" cy="250" r="3.5"/><circle cx="430" cy="320" r="3.5"/><circle cx="430" cy="390" r="3.5"/><circle cx="430" cy="540" r="3.5"/>
+      <circle cx="670" cy="200" r="3.5"/><circle cx="670" cy="250" r="3.5"/><circle cx="670" cy="530" r="3.5"/>
+      <circle cx="590" cy="610" r="3.5"/><circle cx="642" cy="610" r="3.5"/>
+    </g>
+    <text class="lbl" x="1000" y="852" text-anchor="end">Wires that cross with a hop (⌒) are not connected. Dots mark joins.</text>
+  </svg>
+  <div class="legend">
+    <span><i style="background:var(--v5)"></i>5 V / 12 V battery +</span>
+    <span><i style="background:var(--v33)"></i>3.3 V</span>
+    <span><i style="background:var(--gnd)"></i>GND</span>
+    <span><i style="background:var(--trig)"></i>Trig</span>
+    <span><i style="background:var(--echo)"></i>Echo</span>
+    <span><i style="background:var(--dq)"></i>1-Wire data</span>
+    <span><i style="background:var(--vbat)"></i>Battery sense</span>
+    <span><i style="background:var(--pump)"></i>Pump control</span>
+    <span><i style="background:var(--flow)"></i>Flow meter pulses</span>
+  </div>
+  </div>
+
+
+  <h2>Pump switch box</h2>
+  <div class="card">
+  <svg viewBox="0 0 1010 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wiring of the pump switch box">
+    <defs>
+      <g id="gnd2"><line x1="0" y1="0" x2="0" y2="6" stroke="#2b2f36" stroke-width="2"/><line x1="-11" y1="6" x2="11" y2="6" stroke="#2b2f36" stroke-width="2"/><line x1="-7" y1="10" x2="7" y2="10" stroke="#2b2f36" stroke-width="2"/><line x1="-3" y1="14" x2="3" y2="14" stroke="#2b2f36" stroke-width="2"/></g>
+    </defs>
+    <style>
+      .w{fill:none;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+      .w4{fill:none;stroke-width:4.2;stroke-linecap:round;stroke-linejoin:round}
+      .box{fill:#f7f8fa;stroke:#1d2430;stroke-width:1.6}
+      .res{fill:#fff;stroke:#1d2430;stroke-width:1.6}
+      .pin{font-size:12px;fill:#1d2430;font-weight:600}
+      .lbl{font-size:12px;fill:#5d6675}
+      .val{font-size:12.5px;fill:#1d2430;font-weight:600}
+      .ttl{font-size:15px;font-weight:700;fill:#1d2430}
+    </style>
+
+    <!-- box outline -->
+    <rect x="200" y="60" width="550" height="288" rx="10" fill="#f6f7f9" stroke="#9aa3b0" stroke-width="1.4" stroke-dasharray="6 4"/>
+    <text class="val" x="214" y="82">Pump switch box</text>
+    <text class="lbl" x="214" y="98">IP65 junction box near the battery and pump</text>
+
+    <!-- battery + 10 A fuse (outside, at the battery) -->
+    <g stroke="#1d2430" stroke-width="2.4">
+      <line x1="58" y1="200" x2="102" y2="200"/><line x1="70" y1="212" x2="90" y2="212" stroke-width="4"/>
+      <line x1="58" y1="224" x2="102" y2="224"/><line x1="70" y1="236" x2="90" y2="236" stroke-width="4"/>
+    </g>
+    <text class="val" x="108" y="205">+</text>
+    <text class="val" x="30" y="214" text-anchor="middle">12 V</text>
+    <text class="lbl" x="30" y="230" text-anchor="middle">same</text>
+    <text class="lbl" x="30" y="244" text-anchor="middle">battery</text>
+    <path class="w4" stroke="var(--v5)" d="M80 200 V130 H118 M162 130 H380"/>
+    <rect class="res" x="118" y="123" width="44" height="14" rx="3"/>
+    <line x1="122" y1="130" x2="158" y2="130" stroke="#1d2430" stroke-width="1.4"/>
+    <text class="val" x="140" y="114" text-anchor="middle">FUSE 10 A</text>
+    <text class="lbl" x="140" y="152" text-anchor="middle">(size to the pump)</text>
+    <path class="w4" stroke="var(--gnd)" d="M80 236 V262 H180 V170 H380"/>
+    <text class="lbl" x="250" y="122">2.5 mm² wire</text>
+
+    <!-- MOSFET switch module -->
+    <rect class="box" x="380" y="104" width="180" height="210" rx="8"/>
+    <text class="ttl" x="470" y="208" text-anchor="middle">MOSFET switch</text>
+    <text class="lbl" x="470" y="226" text-anchor="middle">dual AOD4184 module</text>
+    <text class="lbl" x="470" y="242" text-anchor="middle">15 A, 3.3–20 V trigger</text>
+    <g class="pin"><text x="390" y="134">VIN+</text><text x="390" y="174">VIN−</text><text x="390" y="254">TRIG</text><text x="390" y="294">GND</text></g>
+    <g class="pin" text-anchor="end"><text x="550" y="134">OUT+</text><text x="550" y="174">OUT−</text></g>
+
+    <!-- control plug from the tank module -->
+    <path class="w" stroke="var(--pump)" d="M280 330 V250 H380"/>
+    <path class="w" stroke="var(--gnd)" d="M240 330 V290 H380"/>
+    <rect x="220" y="330" width="80" height="36" rx="6" fill="#2b2f36" stroke="#1d2430" stroke-width="1.6"/>
+    <line x1="220" y1="348" x2="300" y2="348" stroke="#f3c623" stroke-width="2"/>
+    <circle cx="240" cy="348" r="4" fill="#fff"/><circle cx="280" cy="348" r="4" fill="#fff"/>
+    <text x="280" y="342" font-size="9.5" fill="#fff" text-anchor="middle">1</text>
+    <text x="240" y="342" font-size="9.5" fill="#fff" text-anchor="middle">2</text>
+    <path class="w" stroke="var(--pump)" d="M280 366 V396"/><path class="w" stroke="var(--gnd)" d="M240 366 V396"/>
+    <text class="val" x="310" y="388">control plug (2-pin)</text>
+    <text class="lbl" x="310" y="404">cable from the tank module's PUMP plug: 1 = signal, 2 = GND</text>
+
+    <!-- outputs, flyback diode, pump plug -->
+    <path class="w4" stroke="var(--v5)" d="M560 130 H700"/>
+    <path class="w4" stroke="var(--gnd)" d="M560 170 H700"/>
+    <path class="w" stroke="#1d2430" d="M630 130 V146 M630 160 V170"/>
+    <polygon points="620,164 640,164 630,148" fill="#1d2430"/>
+    <line x1="619" y1="146" x2="641" y2="146" stroke="#1d2430" stroke-width="3"/>
+    <circle cx="630" cy="130" r="4" fill="#1d2430"/><circle cx="630" cy="170" r="4" fill="#1d2430"/>
+    <text class="val" x="646" y="152">SB560</text>
+    <text class="lbl" x="596" y="196">flyback diode</text>
+    <text class="lbl" x="596" y="211">(stripe to +)</text>
+
+    <rect x="700" y="108" width="36" height="84" rx="6" fill="#2b2f36" stroke="#1d2430" stroke-width="1.6"/>
+    <line x1="718" y1="108" x2="718" y2="192" stroke="#f3c623" stroke-width="2"/>
+    <circle cx="718" cy="130" r="4" fill="#fff"/><circle cx="718" cy="170" r="4" fill="#fff"/>
+    <text x="708" y="126" font-size="9.5" fill="#fff" text-anchor="middle">1</text>
+    <text x="708" y="186" font-size="9.5" fill="#fff" text-anchor="middle">2</text>
+    <text class="val" x="760" y="226">PUMP OUT plug</text>
+    <text class="lbl" x="760" y="242">2-pin, rated 13 A+</text>
+
+    <!-- pump -->
+    <path class="w4" stroke="var(--v5)" d="M736 130 H856"/>
+    <path class="w4" stroke="var(--gnd)" d="M736 170 H856"/>
+    <circle cx="890" cy="150" r="36" fill="#fff" stroke="#1d2430" stroke-width="2"/>
+    <text x="890" y="160" font-size="28" font-weight="700" text-anchor="middle" fill="#1d2430">M</text>
+    <text class="val" x="890" y="206" text-anchor="middle">12 V pump</text>
+    <text class="lbl" x="830" y="124">+ (red)</text>
+    <text class="lbl" x="830" y="186">−</text>
+
+    <!-- flow meter note -->
+    <rect class="box" x="800" y="270" width="190" height="78" rx="8"/>
+    <text class="val" x="895" y="294" text-anchor="middle">Flow meter</text>
+    <text class="lbl" x="895" y="311" text-anchor="middle">in the pump's outlet pipe</text>
+    <text class="lbl" x="895" y="327" text-anchor="middle">cable to the tank</text>
+    <text class="lbl" x="895" y="341" text-anchor="middle">module's FLOW plug</text>
+  </svg>
+  <div class="legend">
+    <span><i style="background:var(--v5);height:5px"></i>12 V pump supply (thick = 2.5 mm²)</span>
+    <span><i style="background:var(--gnd);height:5px"></i>GND / pump −</span>
+    <span><i style="background:var(--pump)"></i>Pump control signal</span>
+  </div>
+  </div>
+
+  <h2>Connection list</h2>
+  <table>
+    <tr><th>From</th><th>To (Heltec pin)</th><th>Via</th><th>Firmware define</th></tr>
+    <tr><td>JSN-SR04T 5V</td><td>5V</td><td>direct</td><td>–</td></tr>
+    <tr><td>JSN-SR04T GND</td><td>GND</td><td>direct</td><td>–</td></tr>
+    <tr><td>JSN-SR04T Trig</td><td>GPIO47</td><td>direct (3.3 V trigger is enough)</td><td><code>PIN_TRIG 47</code></td></tr>
+    <tr><td>JSN-SR04T Echo</td><td>GPIO48</td><td>1 kΩ in series, 2 kΩ from GPIO48 to GND</td><td><code>PIN_ECHO 48</code></td></tr>
+    <tr><td>DS18B20 VDD (red)</td><td>3V3</td><td>direct</td><td>–</td></tr>
+    <tr><td>DS18B20 DQ (yellow)</td><td>GPIO6</td><td>4.7 kΩ pull-up from DQ to 3V3</td><td><code>PIN_DS18B20 6</code></td></tr>
+    <tr><td>DS18B20 GND (black)</td><td>GND</td><td>direct</td><td>–</td></tr>
+    <tr><td>Onboard OLED</td><td>GPIO17 / 18 (onboard)</td><td>nothing to wire; powered by Vext (GPIO36 LOW)</td><td><code>PIN_I2C_SDA 17</code>, <code>PIN_I2C_SCL 18</code></td></tr>
+    <tr><td>12 V battery +</td><td>plug pin 1 (red)</td><td>1 A inline fuse on the battery side of the plug, as close to the battery as you can</td><td>–</td></tr>
+    <tr><td>12 V battery −</td><td>plug pin 2 (black)</td><td>direct</td><td>–</td></tr>
+    <tr><td>Plug pin 1 (red, node side)</td><td>buck IN+</td><td>1N5819 Schottky diode, stripe (cathode) towards the buck</td><td>–</td></tr>
+    <tr><td>Buck OUT+ (5.2 V)</td><td>5V</td><td>through an SS34 diode (stripe towards the board); the JSN-SR04T 5V joins before the diode</td><td>–</td></tr>
+    <tr><td>Plug pin 2 (black, node side), buck IN− / OUT−</td><td>GND</td><td>all grounds together</td><td>–</td></tr>
+    <tr><td>Plug pin 1 (before the diode)</td><td>GPIO4</td><td>R1 390 kΩ to GPIO4, R2 100 kΩ GPIO4 to GND, 100 nF GPIO4 to GND</td><td><code>PIN_VBAT 4</code>, ratio 4.9: <code>POWER SET 12V</code></td></tr>
+    <tr><td>GPIO38</td><td>PUMP plug pin 1</td><td>1 kΩ in series; at the switch box: MOSFET module TRIG</td><td><code>PIN_PUMP 38</code></td></tr>
+    <tr><td>GND</td><td>PUMP plug pin 2</td><td>at the switch box: MOSFET module trigger GND</td><td>–</td></tr>
+    <tr><td>Flow meter yellow (pulses)</td><td>GPIO39</td><td>FLOW plug pin 1, then 10 kΩ in series, 20 kΩ from GPIO39 to GND (5 V → 3.3 V)</td><td><code>PIN_FLOW 39</code></td></tr>
+    <tr><td>Flow meter black / red</td><td>GND / 5 V</td><td>FLOW plug pins 2 / 3 (5 V from the buck output)</td><td>–</td></tr>
+    <tr><td>Battery + (pump)</td><td>switch box VIN+</td><td>its own 10 A fuse at the battery (size to the pump), 2.5 mm² wire</td><td>–</td></tr>
+    <tr><td>Battery − (pump)</td><td>switch box VIN−</td><td>2.5 mm² wire</td><td>–</td></tr>
+    <tr><td>Switch box OUT+ / OUT−</td><td>PUMP OUT plug 1 / 2</td><td>SB560 diode across OUT+ / OUT− (stripe to +)</td><td>–</td></tr>
+    <tr><td>LoRa antenna</td><td>u.FL / SMA on board</td><td>onboard SX1276, nothing to wire</td><td>–</td></tr>
+  </table>
+
+  <div class="grid">
+    <div>
+      <h2>Build notes</h2>
+      <ul>
+        <li><b>Set the buck to 5.2 V first.</b> Adjustable modules (LM2596, MP1584) often ship set to 12 V or more, which would destroy the Heltec. Power the buck from the battery with nothing on its output, turn the trimmer until a multimeter reads 5.2 V on OUT+, then connect the node.</li>
+        <li><b>Weatherproof plug:</b> red = pin 1 = +12 V, black = pin 2 = GND. Fit the half with the <i>sockets</i> (recessed contacts) on the battery lead, so the side that's live when unplugged has no exposed pins. The fuse goes on the battery side of the plug, so the lead out to the node is protected too. Push the seals fully home and add a dab of dielectric grease.</li>
+        <li><b>Fuse first, near the battery:</b> 1 A protects the wiring if something shorts. The node only draws about 0.05 A at 12 V.</li>
+        <li><b>Diode:</b> the 1N5819 stops damage if the battery leads are swapped, and costs about 0.3 V, which the buck doesn't mind.</li>
+        <li><b>Buy the standard V4, not the V4-R8:</b> the R8 has a different pin map. The pins here are free on the standard V4: 47/48 (JSN), 6 (DS18B20), 4 (battery), and 38/39 (pump, flow), which belong to the V4's GNSS port. So don't fit a GPS module as well.</li>
+        <li><b>The SS34 diode on the 5V feed:</b> the V4's 5V pin shouldn't be powered while USB is plugged in. With the diode, the buck can't push into the USB port, so the Tank Tool can be used at the tank with the battery connected. Set the buck to <b>5.2 V</b> (about 4.9 V after the diode). The JSN-SR04T takes its 5 V before the diode.</li>
+        <li><b>Transmit power:</b> the V4 has an amplifier after the LoRa chip (up to 28 dBm). The Tank Tool's power setting is the wanted output. Keep it at 17–20 dBm unless the tanks are far away, and use an antenna of 3 dBi or less (Australia allows 30 dBm EIRP on 915–928 MHz).</li>
+        <li><b>Battery sense:</b> 390 kΩ / 100 kΩ (ratio 4.9) turns 14.6 V into about 3.0 V at GPIO4, inside the ESP32-S3's range. (The V4's own battery pin, GPIO1, is for a 3.7 V cell on its JST connector, which isn't used here.) In the Tank Tool choose <b>Powered from: 12 V battery</b> (the same as the command <code>POWER SET 12V</code>) so the voltage reads right. The base station then shows the battery voltage and a battery chart.</li>
+        <li><b>Don't also plug a Li-ion cell</b> into the Heltec's battery JST when running from 12 V.</li>
+        <li><b>How long it lasts:</b> the node doesn't sleep yet, so it uses roughly 1 Ah a day from a 12 V battery. A 7 Ah lead-acid battery lasts about 3 days before it should be recharged (don't run lead-acid below about 50%). For a permanent install, add the solar panel and controller shown dashed, and take the node's feed from the controller's LOAD terminals, so its low-voltage cut-off protects the battery.</li>
+        <li><b>Echo divider</b> and <b>DS18B20</b> wiring are the same as the standard schematic.</li>
+        <li><b>Why a separate pump switch box:</b> the pump's current (often 5–10 A) never goes through the tank module, its 1 A lead or its plug. The module only sends a 3.3 V "on" signal, so any part can be unplugged: battery, pump, flow meter or the module itself.</li>
+        <li><b>Pump stays off</b> at power-up and whenever the control plug is pulled out: the MOSFET module holds its trigger low, and the firmware only switches it on when told to.</li>
+        <li><b>Pump fuse:</b> about 1.5× the pump's running current (a 6 A pump takes a 10 A fuse), at the battery. Over about 10 A, or for a pump with a big start-up kick, swap the MOSFET module for a 12 V 40 A automotive relay driven by a relay module.</li>
+        <li><b>Plug genders:</b> the side that's live when unplugged gets the sockets (recessed contacts): the battery lead, and the switch box's PUMP OUT. Use a 3-pin plug for the flow meter so it can't be swapped with a 2-pin.</li>
+        <li><b>Flow meter:</b> fit it in the pump's outlet, arrow in the direction of flow. "Pump X litres" counts its pulses, about 450 per litre for a YF-S201. Calibrate once in the Tank Tool by pumping into a bucket of known size.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Parts for one node</h2>
+      <ul>
+        <li>Heltec WiFi LoRa 32 V4, 915 MHz, standard version (not R8), with antenna</li>
+        <li>IPEX → SMA bulkhead pigtail and a 2–3 dBi 915 MHz antenna (antenna outside the box)</li>
+        <li>SS34 Schottky diode (5V feed)</li>
+        <li>JSN-SR04T waterproof ultrasonic module</li>
+        <li>DS18B20 waterproof probe</li>
+        <li>No external OLED: the V4 has one built in (use a clear-lid box)</li>
+        <li>12 V → 5 V buck converter, 1 A or more: an MP1584 / LM2596 adjustable module set to 5.2 V</li>
+        <li>Inline fuse holder with a 1 A fuse</li>
+        <li>Weatherproof 2-pin plug and socket pigtails (red/black)</li>
+        <li>1N5819 Schottky diode</li>
+        <li>Resistors: 1 kΩ, 2 kΩ, 4.7 kΩ, 100 kΩ, 390 kΩ</li>
+        <li>100 nF ceramic capacitor</li>
+        <li>12 V battery (7 Ah or larger), ring terminals</li>
+        <li>Pump: see the separate buy list (switch box, fuses, plugs, flow meter)</li>
+        <li>Optional: 30 W+ 12 V solar panel and a 12 V solar charge controller (a 20 Ah+ battery with a pump)</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="warn">
+    <b>Before the first power-up:</b> fit the LoRa antenna, because transmitting without one can damage the amplifier. The V4 talks over the ESP32-S3's own USB. If the Tank Tool can't see it, hold the <b>PRG</b> button while plugging in the USB cable. This drawing and the V4 firmware are for the first test board. Pin use and the amplifier settings get confirmed when it arrives.
+  </div>
+</div>
+</body>
+</html>
