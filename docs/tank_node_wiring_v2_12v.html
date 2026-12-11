@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Watershed Tank Node – Wiring Schematic (USB power)</title>
+<title>Watershed Tank Node – 12 V Battery Wiring</title>
 <style>
   :root{
     --ink:#1d2430; --muted:#5d6675; --line:#d9dde4; --paper:#fbfaf7; --panel:#ffffff;
@@ -37,11 +37,11 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>Watershed tank node: wiring schematic (USB power only)</h1>
-  <p class="sub">Heltec WiFi LoRa 32 V2 with JSN-SR04T level sensor, DS18B20 temperature probe, external SSD1306 OLED, and supply-voltage sense on the USB 5 V rail. No battery. Pins match <code>firmware/tank_node/tank_node.ino</code>.</p>
+  <h1>Watershed tank node: 12 V battery wiring</h1>
+  <p class="sub">Heltec WiFi LoRa 32 V2 with JSN-SR04T level sensor, DS18B20 temperature probe, external SSD1306 OLED and 12 V battery sense, powered from a 12 V battery (lead-acid, AGM or 12.8 V LiFePO4) through a fuse, a reverse-polarity diode and a 12 V → 5 V buck converter. Pins match <code>firmware/tank_node/tank_node.ino</code>; set <b>Powered from: 12 V battery</b> in the Tank Tool.</p>
 
   <div class="card">
-  <svg viewBox="0 0 1010 690" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wiring schematic of the tank node">
+  <svg viewBox="0 0 1010 800" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wiring schematic of the tank node">
     <defs>
       <g id="gnd"><line x1="0" y1="0" x2="0" y2="6" stroke="#2b2f36" stroke-width="2"/><line x1="-11" y1="6" x2="11" y2="6" stroke="#2b2f36" stroke-width="2"/><line x1="-7" y1="10" x2="7" y2="10" stroke="#2b2f36" stroke-width="2"/><line x1="-3" y1="14" x2="3" y2="14" stroke="#2b2f36" stroke-width="2"/></g>
     </defs>
@@ -61,9 +61,10 @@
     <rect class="board" x="430" y="140" width="240" height="470" rx="10"/>
     <text class="ttl" x="550" y="415" text-anchor="middle">Heltec WiFi LoRa 32 V2</text>
     <text class="lbl" x="550" y="434" text-anchor="middle">ESP32 + SX1276 (onboard LoRa)</text>
-    <text class="lbl" x="550" y="590" text-anchor="middle">Micro-USB = 5 V supply (only power source)</text>
+    <text class="lbl" x="550" y="572" text-anchor="middle">5V pin fed from the buck converter</text>
+    <text class="lbl" x="550" y="590" text-anchor="middle">(USB is fine for setup at the same time)</text>
     <!-- left pins -->
-    <g class="pin"><text x="440" y="204">5V</text><text x="440" y="254">GND</text><text x="440" y="324">GPIO25</text><text x="440" y="394">GPIO32</text><text x="440" y="544">GPIO34 (ADC1)</text></g>
+    <g class="pin"><text x="440" y="204">5V</text><text x="440" y="254">GND</text><text x="440" y="324">GPIO25</text><text x="440" y="394">GPIO32</text><text x="440" y="544">GPIO36 (ADC1)</text></g>
     <!-- right pins -->
     <g class="pin" text-anchor="end"><text x="660" y="204">3V3</text><text x="660" y="254">GND</text><text x="660" y="324">GPIO21 (SDA)</text><text x="660" y="374">GPIO22 (SCL)</text><text x="660" y="534">GPIO4</text></g>
 
@@ -96,26 +97,88 @@
     <use href="#gnd" x="310" y="448"/>
     <text class="lbl" x="298" y="444" text-anchor="end">divider: 5 V echo → 3.3 V</text>
 
-    <!-- ===== Supply sense (USB 5V) ===== -->
-    <path class="w" stroke="var(--v5)" d="M380 462 V488"/>
-    <path d="M366 462 H394 L380 446 Z" fill="var(--v5)"/>
-    <text class="val" x="366" y="458" text-anchor="end">5V</text>
-    <text class="lbl" x="366" y="474" text-anchor="end">from Heltec 5V pin</text>
-    <rect x="70" y="500" width="200" height="86" rx="8" fill="#fff" stroke="#d9dde4"/>
-    <text class="val" x="84" y="524">USB supply</text>
-    <text class="lbl" x="84" y="542">5 V, 2 A plug pack into the</text>
-    <text class="lbl" x="84" y="558">Heltec micro-USB. The divider</text>
-    <text class="lbl" x="84" y="574">monitors that 5 V rail.</text>
+    <!-- ===== 12 V battery side: battery, fuse, weatherproof plug ===== -->
+    <rect x="8" y="588" width="168" height="176" rx="8" fill="#f6f7f9" stroke="#9aa3b0" stroke-width="1.4" stroke-dasharray="6 4"/>
+    <text class="lbl" x="16" y="756">at the battery</text>
+    <!-- battery symbol -->
+    <g stroke="#1d2430" stroke-width="2.4">
+      <line x1="88" y1="676" x2="132" y2="676"/><line x1="100" y1="688" x2="120" y2="688" stroke-width="4"/>
+      <line x1="88" y1="700" x2="132" y2="700"/><line x1="100" y1="712" x2="120" y2="712" stroke-width="4"/>
+    </g>
+    <text class="val" x="138" y="681">+</text>
+    <text class="val" x="40" y="692" text-anchor="middle">12 V</text>
+    <text class="lbl" x="40" y="708" text-anchor="middle">battery</text>
+    <!-- + : battery -> fuse -> plug pin 1 -->
+    <path class="w" stroke="var(--v5)" d="M110 676 V656 M110 620 V606"/>
+    <rect class="res" x="103" y="620" width="14" height="36" rx="3"/>
+    <line x1="110" y1="624" x2="110" y2="652" stroke="#1d2430" stroke-width="1.4"/>
+    <text class="val" x="124" y="636">FUSE</text>
+    <text class="lbl" x="124" y="651">1 A</text>
+    <!-- - : battery -> plug pin 2 -->
+    <path class="w" stroke="var(--gnd)" d="M110 712 V740 H70 V606"/>
+
+    <!-- the weatherproof 2-pin plug -->
+    <rect x="50" y="570" width="80" height="36" rx="6" fill="#2b2f36" stroke="#1d2430" stroke-width="1.6"/>
+    <line x1="50" y1="588" x2="130" y2="588" stroke="#f3c623" stroke-width="2"/>
+    <circle cx="70" cy="588" r="4" fill="#fff"/><circle cx="110" cy="588" r="4" fill="#fff"/>
+    <text x="70" y="582" font-size="9.5" fill="#fff" text-anchor="middle">2</text>
+    <text x="110" y="582" font-size="9.5" fill="#fff" text-anchor="middle">1</text>
+    <text class="val" x="140" y="584" style="paint-order:stroke;stroke:#fff;stroke-width:5px">weatherproof 2-pin plug</text>
+
+    <!-- node side of the plug: pin 1 = +12 V up to the rail, pin 2 = GND -->
+    <path class="w" stroke="var(--v5)" d="M110 570 V478 H380 V488"/>
+    <path class="w" stroke="var(--gnd)" d="M70 570 V540 H30 V548"/>
+    <use href="#gnd" x="30" y="548"/>
+    <text class="lbl" x="250" y="470" text-anchor="middle">+12 V from the plug (12–14.6 V)</text>
+
+    <!-- sense divider R1 390k / R2 100k / 100 nF to GPIO36 -->
     <rect class="res" x="373" y="488" width="14" height="40" rx="2"/>
-    <text class="val" x="394" y="506">R1</text><text class="lbl" x="394" y="521">100k</text>
-    <path class="w" stroke="var(--vbat)" d="M380 528 V552 M380 540 H430 M380 540 H330 V563 M330 571 V600 M380 592 V600"/>
+    <text class="val" x="366" y="506" text-anchor="end">R1</text><text class="lbl" x="366" y="521" text-anchor="end">390k</text>
+    <path class="w" stroke="var(--vbat)" d="M380 528 V552 M380 540 H414 A6 6 0 0 1 426 540 H430 M380 540 H330 V563 M330 571 V600 M380 592 V600"/>
     <circle class="dot" cx="380" cy="540" r="4"/>
     <rect class="res" x="373" y="552" width="14" height="40" rx="2"/>
     <text class="val" x="394" y="570">R2</text><text class="lbl" x="394" y="585">100k</text>
     <g stroke="#1d2430" stroke-width="2.4"><line x1="318" y1="563" x2="342" y2="563"/><line x1="318" y1="571" x2="342" y2="571"/></g>
-    <text class="val" x="312" y="584" text-anchor="end">100 nF</text>
+    <text class="val" x="330" y="556" text-anchor="middle">100 nF</text>
     <use href="#gnd" x="330" y="600"/>
     <use href="#gnd" x="380" y="600"/>
+
+    <!-- rail down through the diode to the buck converter -->
+    <circle class="dot" cx="230" cy="478" r="4"/>
+    <path class="w" stroke="var(--v5)" d="M230 478 V596 M230 624 V640"/>
+    <polygon points="219,596 241,596 230,616" fill="#1d2430"/>
+    <line x1="218" y1="620" x2="242" y2="620" stroke="#1d2430" stroke-width="3"/>
+    <text class="val" x="246" y="606">1N5819</text>
+    <text class="lbl" x="246" y="621">reverse-polarity</text>
+
+    <!-- buck converter -->
+    <rect class="box" x="190" y="640" width="200" height="96" rx="8"/>
+    <text class="ttl" x="290" y="680" text-anchor="middle">12 V → 5 V buck</text>
+    <text class="lbl" x="290" y="697" text-anchor="middle">set to 5.0 V before connecting</text>
+    <g class="pin"><text x="200" y="658">IN+</text><text x="200" y="728">IN−</text><text x="380" y="658" text-anchor="end">OUT+</text><text x="380" y="728" text-anchor="end">OUT−</text></g>
+    <path class="w" stroke="var(--gnd)" d="M230 736 V750 M350 736 V750"/>
+    <use href="#gnd" x="230" y="750"/>
+    <use href="#gnd" x="350" y="750"/>
+
+    <!-- 5 V out: OUT+ up the right-hand side to the 5 V line (JSN 5V / Heltec 5V) -->
+    <path class="w" stroke="var(--v5)" d="M350 640 V626 H418 V396 A6 6 0 0 0 418 384 V326 A6 6 0 0 0 418 314 V256 A6 6 0 0 0 418 244 V200"/>
+    <circle class="dot" cx="418" cy="200" r="4"/>
+    <text class="lbl" x="412" y="640" text-anchor="end">+5 V</text>
+
+    <!-- optional solar -->
+    <rect x="470" y="640" width="520" height="118" rx="8" fill="none" stroke="#9aa3b0" stroke-width="1.4" stroke-dasharray="6 4"/>
+    <text class="val" x="484" y="662">Optional, for a battery that stays charged: solar</text>
+    <rect class="box" x="484" y="676" width="110" height="64" rx="6"/>
+    <text class="ttl" x="539" y="704" text-anchor="middle">Solar panel</text>
+    <text class="lbl" x="539" y="722" text-anchor="middle">10–20 W, 12 V</text>
+    <rect class="box" x="650" y="676" width="150" height="64" rx="6"/>
+    <text class="ttl" x="725" y="700" text-anchor="middle">Charge controller</text>
+    <text class="lbl" x="725" y="717" text-anchor="middle">PV · BAT · LOAD</text>
+    <text class="lbl" x="725" y="732" text-anchor="middle">(with low-voltage cut-off)</text>
+    <path class="w" stroke="var(--v5)" d="M594 708 H650 M800 694 H850 M800 722 H850"/>
+    <text class="lbl" x="856" y="698">BAT → 12 V battery</text>
+    <text class="lbl" x="856" y="726">LOAD → the fuse</text>
+    <text class="lbl" x="856" y="741">(instead of battery +)</text>
 
     <!-- ===== Right side rails ===== -->
     <path class="w" stroke="var(--v33)" d="M670 200 H790 M720 200 V470 H830"/>
@@ -159,10 +222,10 @@
       <circle cx="430" cy="200" r="3.5"/><circle cx="430" cy="250" r="3.5"/><circle cx="430" cy="320" r="3.5"/><circle cx="430" cy="390" r="3.5"/><circle cx="430" cy="540" r="3.5"/>
       <circle cx="670" cy="200" r="3.5"/><circle cx="670" cy="250" r="3.5"/><circle cx="670" cy="320" r="3.5"/><circle cx="670" cy="370" r="3.5"/><circle cx="670" cy="530" r="3.5"/>
     </g>
-    <text class="lbl" x="1000" y="684" text-anchor="end">Wires that cross with a hop (⌒) are not connected. Dots mark joins.</text>
+    <text class="lbl" x="1000" y="790" text-anchor="end">Wires that cross with a hop (⌒) are not connected. Dots mark joins.</text>
   </svg>
   <div class="legend">
-    <span><i style="background:var(--v5)"></i>5 V (USB)</span>
+    <span><i style="background:var(--v5)"></i>5 V / 12 V battery +</span>
     <span><i style="background:var(--v33)"></i>3.3 V</span>
     <span><i style="background:var(--gnd)"></i>GND</span>
     <span><i style="background:var(--trig)"></i>Trig</span>
@@ -170,7 +233,7 @@
     <span><i style="background:var(--sda)"></i>SDA</span>
     <span><i style="background:var(--scl)"></i>SCL</span>
     <span><i style="background:var(--dq)"></i>1-Wire data</span>
-    <span><i style="background:var(--vbat)"></i>Supply sense</span>
+    <span><i style="background:var(--vbat)"></i>Battery sense</span>
   </div>
   </div>
 
@@ -186,7 +249,12 @@
     <tr><td>DS18B20 GND (black)</td><td>GND</td><td>direct</td><td>–</td></tr>
     <tr><td>OLED VCC / GND</td><td>3V3 / GND</td><td>direct</td><td>–</td></tr>
     <tr><td>OLED SDA / SCL</td><td>GPIO21 / GPIO22</td><td>direct</td><td><code>PIN_I2C_SDA 21</code>, <code>PIN_I2C_SCL 22</code></td></tr>
-    <tr><td>Heltec 5V pin</td><td>GPIO34</td><td>R1 100 kΩ to GPIO34, R2 100 kΩ GPIO34 to GND, 100 nF GPIO34 to GND</td><td><code>PIN_VBAT 34</code>, <code>VBAT_DIVIDER_RATIO 2.0</code></td></tr>
+    <tr><td>12 V battery +</td><td>plug pin 1 (red)</td><td>1 A inline fuse on the battery side of the plug, as close to the battery as you can</td><td>–</td></tr>
+    <tr><td>12 V battery −</td><td>plug pin 2 (black)</td><td>direct</td><td>–</td></tr>
+    <tr><td>Plug pin 1 (red, node side)</td><td>buck IN+</td><td>1N5819 Schottky diode, stripe (cathode) towards the buck</td><td>–</td></tr>
+    <tr><td>Buck OUT+ (5.0 V)</td><td>5V</td><td>joins the JSN-SR04T 5V wire</td><td>–</td></tr>
+    <tr><td>Plug pin 2 (black, node side), buck IN− / OUT−</td><td>GND</td><td>all grounds together</td><td>–</td></tr>
+    <tr><td>Plug pin 1 (before the diode)</td><td>GPIO36</td><td>R1 390 kΩ to GPIO36, R2 100 kΩ GPIO36 to GND, 100 nF GPIO36 to GND</td><td><code>PIN_VBAT 36</code>, ratio 4.9: <code>POWER SET 12V</code></td></tr>
     <tr><td>LoRa antenna</td><td>u.FL / SMA on board</td><td>onboard SX1276, nothing to wire</td><td>–</td></tr>
   </table>
 
@@ -194,12 +262,15 @@
     <div>
       <h2>Build notes</h2>
       <ul>
-        <li><b>Echo divider:</b> the JSN-SR04T drives Echo at 5 V. With 1 kΩ / 2 kΩ, GPIO32 sees about 3.3 V. Don't skip it, because the ESP32 inputs aren't 5 V tolerant.</li>
-        <li><b>Supply divider:</b> 100 kΩ + 100 kΩ halves the 5 V rail to about 2.5 V on GPIO34, which matches <code>VBAT_DIVIDER_RATIO = 2.0</code>, so no firmware change is needed. <code>batt_mv</code> will read about 4700–5000 mV. If it drops below about 4500 mV, the supply or the cable is sagging.</li>
-        <li><b>Skip the divider?</b> It's optional. If you leave it out, tie GPIO34 to GND with a 100 kΩ resistor so the pin doesn't float, and ignore <code>batt_mv</code>.</li>
-        <li><b>Long USB runs:</b> thin USB cables over a few metres can drop below what the JSN-SR04T needs. Mount the plug pack near the tank, or run 5 V over thicker figure-8 cable and keep only the last metre as USB.</li>
-        <li><b>DS18B20 colours:</b> red/yellow/black is the usual scheme, but some probes use white or blue for data. Check the probe's listing before soldering.</li>
-        <li><b>JSN-SR04T mode:</b> leave the board in its default trigger/echo mode (no mode resistor fitted). It can't measure closer than about 20–25 cm.</li>
+        <li><b>Set the buck to 5.0 V first.</b> Adjustable modules (LM2596, MP1584) often ship set to 12 V or more, which would destroy the Heltec. Power the buck from the battery with nothing on its output, turn the trimmer until a multimeter reads 5.0 V on OUT+, then connect the node.</li>
+        <li><b>Weatherproof plug:</b> red = pin 1 = +12 V, black = pin 2 = GND. Fit the half with the <i>sockets</i> (recessed contacts) on the battery lead, so the side that's live when unplugged has no exposed pins. The fuse goes on the battery side of the plug, so the lead out to the node is protected too. Push the seals fully home and add a dab of dielectric grease.</li>
+        <li><b>Fuse first, near the battery:</b> 1 A protects the wiring if something shorts. The node only draws about 0.05 A at 12 V.</li>
+        <li><b>Diode:</b> the 1N5819 stops damage if the battery leads are swapped, and costs about 0.3 V, which the buck doesn't mind.</li>
+        <li><b>GPIO36, not GPIO34:</b> on the Heltec V2, GPIO34 is wired to the LoRa chip's DIO line, so the battery divider has moved to GPIO36 (firmware v0.4.16 and later).</li>
+        <li><b>Battery sense:</b> 390 kΩ / 100 kΩ (ratio 4.9) turns 14.6 V into about 3.0 V at GPIO36, inside the ESP32's range. In the Tank Tool choose <b>Powered from: 12 V battery</b> (the same as the command <code>POWER SET 12V</code>) so the voltage reads right. The base station then shows the battery voltage and a battery chart.</li>
+        <li><b>Don't also plug a Li-ion cell</b> into the Heltec's battery JST when running from 12 V.</li>
+        <li><b>How long it lasts:</b> the node doesn't sleep yet, so it uses roughly 1 Ah a day from a 12 V battery. A 7 Ah lead-acid battery lasts about 3 days before it should be recharged (don't run lead-acid below about 50%). For a permanent install, add the solar panel and controller shown dashed, and take the node's feed from the controller's LOAD terminals, so its low-voltage cut-off protects the battery.</li>
+        <li><b>Echo divider</b> and <b>DS18B20</b> wiring are the same as the standard schematic.</li>
       </ul>
     </div>
     <div>
@@ -209,9 +280,14 @@
         <li>JSN-SR04T waterproof ultrasonic module</li>
         <li>DS18B20 waterproof probe</li>
         <li>SSD1306 0.96" I²C OLED (optional once deployed)</li>
-        <li>Resistors: 1 kΩ, 2 kΩ, 4.7 kΩ, 2 × 100 kΩ</li>
+        <li>12 V → 5 V buck converter, 1 A or more (e.g. Pololu D24V10F5 (fixed 5 V), or an MP1584 / LM2596 module set to 5.0 V)</li>
+        <li>Inline fuse holder with a 1 A fuse</li>
+        <li>Weatherproof 2-pin plug and socket pigtails (red/black)</li>
+        <li>1N5819 Schottky diode</li>
+        <li>Resistors: 1 kΩ, 2 kΩ, 4.7 kΩ, 100 kΩ, 390 kΩ</li>
         <li>100 nF ceramic capacitor</li>
-        <li>5 V 2 A USB plug pack and micro-USB cable (outdoor-rated power point or a weatherproof box at the tank)</li>
+        <li>12 V battery (7 Ah or larger), ring terminals</li>
+        <li>Optional: 10–20 W 12 V solar panel and a 12 V solar charge controller with LOAD output</li>
       </ul>
     </div>
   </div>
