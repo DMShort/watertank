@@ -1,0 +1,109 @@
+# Development builds for the Heltec V4 work (branch heltec-v4).
+#
+# Every push to the branch builds the tank node firmware for both boards
+# (Heltec V2 and V4) and a Windows Tank Tool, and publishes them as the
+# "v4-dev" PRE-release. The normal Tank Tool, Dad's Pi and the main release
+# never look at pre-releases, so nothing here reaches them.
+#
+# To test: download WatershedTankTool.exe from the v4-dev pre-release on
+# GitHub. It reads its firmware from v4-dev and never updates itself.
+name: v4 dev build
+
+on:
+  push:
+    branches: [heltec-v4]
+  workflow_dispatch:
+
+concurrency:
+  group: v4-dev
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  FQBN: esp32:esp32:heltec_wifi_lora_32_V2
+  FQBN_V4: esp32:esp32:esp32s3:CDCOnBoot=cdc
+  ESP32_CORE: "3.3.13"
+  ESPTOOL_VERSION: v4.8.1
+  TAG: v4-dev
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          # 0.0.<run>: any real release counts as newer, so the tool offers it later
+          echo "VERSION=0.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          { echo "Development build for the Heltec V4 (branch heltec-v4, ${GITHUB_SHA::7})."; echo; git log -5 --format='- %s'; } > release_notes.txt
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 core and libraries
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install "esp32:esp32@${ESP32_CORE}"
+          arduino-cli lib update-index
+          for lib in "RadioLib@7.8.1" "Adafruit SSD1306@2.5.17" "Adafruit GFX Library@1.13.0" \
+                     "Adafruit BusIO@1.17.4" "OneWire@2.3.8" "DallasTemperature@4.0.6"; do
+            arduino-cli lib install "$lib"
+          done
+
+      - name: Stamp firmware version
+        run: sed -i -E "s/^#define FW_VERSION \".*\"/#define FW_VERSION \"${VERSION}\"/" firmware/tank_node/tank_node.ino
+
+      - name: Compile firmware (Heltec V2)
+        run: arduino-cli compile --fqbn "$FQBN" --output-dir build/fw --warnings default firmware/tank_node
+
+      - name: Compile firmware (Heltec V4)
+        run: |
+          arduino-cli compile --fqbn "$FQBN_V4" --build-property "compiler.cpp.extra_flags=-DWATERSHED_BOARD_V4" \
+            --output-dir build/fw4 --warnings default firmware/tank_node
+
+      - name: Collect firmware parts
+        run: |
+          mkdir -p dist
+          BOOT_APP0=$(find ~/.arduino15/packages/esp32/hardware/esp32 -name boot_app0.bin | head -1)
+          for b in fw:fw fw4:fw4; do
+            pre=${b%%:*}; dir=build/${b##*:}
+            cp $dir/tank_node.ino.bin            dist/${pre}_app.bin
+            cp $dir/tank_node.ino.bootloader.bin dist/${pre}_bootloader.bin
+            cp $dir/tank_node.ino.partitions.bin dist/${pre}_partitions.bin
+            cp "$BOOT_APP0"                      dist/${pre}_boot_app0.bin
+          done
+          ls -la dist
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Build the dev Tank Tool
+        working-directory: tools/WatershedTankTool/src
+        run: |
+          sudo apt-get install -y -q binutils-mingw-w64-x86-64 >/dev/null || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q binutils-mingw-w64-x86-64 >/dev/null; }
+          ../winres/make_syso.sh "${VERSION}" rsrc_windows_amd64.syso
+          GOOS=windows GOARCH=amd64 go build -trimpath \
+            -ldflags "-H windowsgui -X main.appVersion=${VERSION} -X main.updateRepo=${GITHUB_REPOSITORY} -X main.updateChannel=${TAG}" \
+            -o "$GITHUB_WORKSPACE/dist/WatershedTankTool.exe" .
+
+      - name: Fetch esptool for Windows
+        run: |
+          curl -fsSL -o esptool.zip "https://github.com/espressif/esptool/releases/download/${ESPTOOL_VERSION}/esptool-${ESPTOOL_VERSION}-win64.zip"
+          mkdir -p esptool_zip && unzip -q esptool.zip -d esptool_zip
+          cp "$(find esptool_zip -name esptool.exe | head -1)" dist/esptool.exe
+
+      - name: Write manifest
+        run: python3 tools/WatershedTankTool/make_manifest.py dist "$VERSION" "$TAG" release_notes.txt > dist/manifest.json && cat dist/manifest.json
+
+      - name: Publish the v4-dev pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" dist/* --prerelease --target "$GITHUB_SHA" \
+            --title "Heltec V4 development build ${VERSION}" --notes-file release_notes.txt

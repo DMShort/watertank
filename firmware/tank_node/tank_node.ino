@@ -24,8 +24,12 @@
  * 2 s on the screen/serial; LoRa sends every 60 s by default (RADIO TX EVERY).
  * "RAW" mode keeps the old plain RadioLib settings (RADIO SET ...).
  *
- * Board: Heltec WiFi LoRa 32 V2 (original ESP32 + SX1276).
+ * Boards: Heltec WiFi LoRa 32 V2 (original ESP32 + SX1276) - the default -
+ * or Heltec WiFi LoRa 32 V4 (ESP32-S3 + SX1262 with a front-end amplifier),
+ * built with -DWATERSHED_BOARD_V4. Pins for each board are in the block
+ * below; everything else is shared.
  *
+ * The comments that follow describe the V2.
  * Sensor pin assignments match the Watershed wiring spec:
  *   I2C SDA/SCL (OLED) ....... GPIO21 / GPIO22
  *   DS18B20 data .............. GPIO4   (4.7k pull-up to 3V3)
@@ -47,33 +51,79 @@
 #include <RadioLib.h>
 #include <Preferences.h>
 
-// ---- pins ----
+// ================================================================
+//  board pins
+// ================================================================
+#if defined(WATERSHED_BOARD_V4)
+// Heltec WiFi LoRa 32 V4 (standard ESP32-S3R2 version, not the R8).
+// Free header pins used: 47/48 (JSN), 6 (DS18B20), 4 (battery, ADC1),
+// 38 (pump), 39 (flow). 38-42 belong to the optional GNSS port, unused here.
+#define BOARD_NAME    "heltec-v4"
+#define PIN_I2C_SDA   17     // onboard OLED (no external OLED on the V4)
+#define PIN_I2C_SCL   18
+#define PIN_OLED_RST  21
+#define PIN_VEXT      36     // LOW = Vext rail on (powers the onboard OLED)
+#define PIN_DS18B20   6
+#define PIN_TRIG      47
+#define PIN_ECHO      48
+#define PIN_VBAT      4      // 12 V sense divider (390k/100k), ADC1_CH3
+#define PIN_PUMP      38     // reserved: pump switch box TRIG
+#define PIN_FLOW      39     // reserved: flow meter pulses
+// LoRa SX1262 (onboard)
+#define LORA_SCK      9
+#define LORA_MISO     11
+#define LORA_MOSI     10
+#define LORA_NSS      8
+#define LORA_RST      12
+#define LORA_BUSY     13
+#define LORA_DIO1     14
+// front end (LoRa amplifier): VFEM supply, chip enable, and TX control.
+// V4.3 boards (KCT8103L) use GPIO5 for TX, V4.2 boards (GC1109) GPIO46, so
+// both are driven together: HIGH while transmitting, LOW otherwise.
+#define FEM_POWER     7
+#define FEM_ENABLE    2
+#define FEM_TX_A      5
+#define FEM_TX_B      46
+// the amplifier adds gain after the SX1262. Not yet measured on our board:
+// RADIO POWER sets the wanted output and the chip is driven this much lower.
+const int8_t FEM_GAIN_DB = 10;
+const int8_t TX_POWER_MAX = 27;   // AU 915-928 MHz: 30 dBm EIRP incl. the antenna
+#else
+// Heltec WiFi LoRa 32 V2
+#define BOARD_NAME    "heltec-v2"
 #define PIN_I2C_SDA   21
 #define PIN_I2C_SCL   22
+#define PIN_OLED_RST  -1
 #define PIN_DS18B20   4
 #define PIN_TRIG      25
 #define PIN_ECHO      32
 // battery sense on GPIO36 (ADC1, input only). Not GPIO34: on the Heltec V2
 // that pin is wired to the SX1276's DIO line, which upsets the reading.
 #define PIN_VBAT      36
+#define PIN_PUMP      23     // reserved: pump switch box TRIG
+#define PIN_FLOW      17     // reserved: flow meter pulses
+// LoRa SX1276 (onboard)
+#define LORA_SCK      5
+#define LORA_MISO     19
+#define LORA_MOSI     27
+#define LORA_NSS      18
+#define LORA_RST      14
+#define LORA_DIO0     26
+const int8_t TX_POWER_MAX = 20;
+#endif
 
 // ---- OLED ----
 #define OLED_WIDTH    128
 #define OLED_HEIGHT   64
 #define OLED_ADDR     0x3C   // most 0.96" SSD1306 modules; try 0x3D if this doesn't show up
-Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, &Wire, -1);
+Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, &Wire, PIN_OLED_RST);
 
 // ---- DS18B20 ----
 OneWire oneWire(PIN_DS18B20);
 DallasTemperature ds18b20(&oneWire);
 
-// ---- LoRa (SX1276, onboard) ----
-#define LORA_SCK   5
-#define LORA_MISO  19
-#define LORA_MOSI  27
-#define LORA_NSS   18
-#define LORA_RST   14
-#define LORA_DIO0  26
+// ---- LoRa ----
+const uint8_t RAW_SYNC_WORD = 0x12;     // LoRa "private" sync, RadioLib's default
 const float DEFAULT_FREQ_MHZ = 868.125; // channel 18 on the Pi's E22-900T22S (850.125 + CH*1)
 
 // best-guess match for the E22's factory-default "2.4kbps" air rate,
@@ -83,14 +133,49 @@ const uint8_t DEFAULT_SF = 7;
 const float   DEFAULT_BW = 125.0;
 const uint8_t DEFAULT_CR = 7;
 
+#if defined(WATERSHED_BOARD_V4)
+SPIClass loraSPI(FSPI);
+Module loraModule(LORA_NSS, LORA_DIO1, LORA_RST, LORA_BUSY, loraSPI);
+SX1262 radio(&loraModule);
+// the front end's TX line follows the radio: RadioLib switches it
+static const uint32_t femPins[] = {FEM_TX_A, FEM_TX_B, RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC};
+static const Module::RfSwitchMode_t femTable[] = {
+  {Module::MODE_IDLE, {LOW, LOW}},
+  {Module::MODE_RX,   {LOW, LOW}},
+  {Module::MODE_TX,   {HIGH, HIGH}},
+  END_OF_MODE_TABLE,
+};
+#else
 SPIClass loraSPI(HSPI);
 Module loraModule(LORA_NSS, LORA_DIO0, LORA_RST, RADIOLIB_NC, loraSPI);
 SX1276 radio(&loraModule);
+#endif
 bool radioOk = false;
 float loraFreqMhz;
 uint8_t loraSf;
 float loraBw;
 uint8_t loraCr;
+
+// chip power for a wanted output power (the V4's amplifier adds gain)
+int8_t chipPower(int8_t outDbm) {
+#if defined(WATERSHED_BOARD_V4)
+  int p = outDbm - FEM_GAIN_DB;
+  return (int8_t)(p < -9 ? -9 : (p > 22 ? 22 : p));
+#else
+  return outDbm;
+#endif
+}
+
+// one begin() for both radios: the SX1262 needs its TCXO voltage
+int16_t radioBegin(float freq, float bw, uint8_t sf, uint8_t cr, uint8_t sync, int8_t outDbm, uint16_t preamble) {
+#if defined(WATERSHED_BOARD_V4)
+  int16_t st = radio.begin(freq, bw, sf, cr, sync, chipPower(outDbm), preamble, 1.8, false);
+  if (st == RADIOLIB_ERR_NONE) st = radio.setDio2AsRfSwitch(true);
+  return st;
+#else
+  return radio.begin(freq, bw, sf, cr, sync, outDbm, preamble);
+#endif
+}
 
 // packet format v2 (15 bytes, little-endian, packed):
 //   node_id(u8) msg_type(u8) level_pct(u8) temp_c_x10(i16) batt_mv(u16)
@@ -314,11 +399,10 @@ bool radioStart() {
     // freq, bw, sf, cr(4/5), sync, power, preamble
     // sync 0x5A: the HAT only accepted 0x50-0x5F (not 0x55) in the 2026-12-09
     // RADIO SWEEP, and only with LDRO on; 0x14 is what it sends with
-    st = radio.begin(e22FreqMhz(), 500.0, 11, 5, E22_TX_SYNC, txPowerDbm, 32);
+    st = radioBegin(e22FreqMhz(), 500.0, 11, 5, E22_TX_SYNC, txPowerDbm, 32);
     if (st == RADIOLIB_ERR_NONE) st = radio.forceLDRO(true);
   } else {
-    st = radio.begin(loraFreqMhz, loraBw, loraSf, loraCr);
-    if (st == RADIOLIB_ERR_NONE) st = radio.setOutputPower(txPowerDbm);
+    st = radioBegin(loraFreqMhz, loraBw, loraSf, loraCr, RAW_SYNC_WORD, txPowerDbm, 8);
   }
   radioOk = (st == RADIOLIB_ERR_NONE);
   Serial.printf("LoRa radio %s: mode %s, %.3f MHz, power %d dBm, code %d\n", radioOk ? "OK" : "FAILED",
@@ -463,7 +547,7 @@ void printHelp() {
   Serial.println("  RADIO TX NOW         - send a reading straight away");
   Serial.println("  RADIO MODE E22|RAW   - E22 = talk to the Pi's E22 HAT (default), RAW = RADIO SET settings");
   Serial.println("  RADIO CHANNEL <n>    - E22 channel, 850.125 + n MHz (66 = 916.125; AU band is 65-77)");
-  Serial.println("  RADIO POWER <dBm>    - transmit power 2-20 dBm (default 17)");
+  Serial.printf("  RADIO POWER <dBm>    - transmit power 2-%d dBm (default 17)\n", TX_POWER_MAX);
   Serial.println("  RADIO FORMAT COMPACT|FULL - E22 message: 17 bytes (default) or 9 bytes");
   Serial.println("  RADIO RAW <hex>      - test: send these exact bytes on the air");
   Serial.println("  RADIO SWEEP          - test: send with every sync word/preamble/LDRO (5 min)");
@@ -492,7 +576,7 @@ void handleSerialCommands() {
       } else if (serialLine == "CAL SHOW") {
         printConfig();
       } else if (serialLine == "ID") {
-        Serial.printf("@ID {\"fw\":\"watershed-node\",\"ver\":\"%s\",\"board\":\"heltec-v2\",\"node_id\":%u}\n",
+        Serial.printf("@ID {\"fw\":\"watershed-node\",\"ver\":\"%s\",\"board\":\"" BOARD_NAME "\",\"node_id\":%u}\n",
                       FW_VERSION, nodeId);
         printConfigJson();
       } else if (serialLine.startsWith("TANK SET SHAPE ")) {
@@ -535,7 +619,7 @@ void handleSerialCommands() {
         else { e22Channel = v; prefs.putUChar("e22Ch", e22Channel); radioStart(); printConfig(); }
       } else if (serialLine.startsWith("RADIO POWER ")) {
         int v = serialLine.substring(12).toInt();
-        if (v < 2 || v > 20) Serial.println("@ERR power must be 2-20 dBm");
+        if (v < 2 || v > TX_POWER_MAX) Serial.printf("@ERR power must be 2-%d dBm\n", TX_POWER_MAX);
         else { txPowerDbm = v; prefs.putChar("txPower", txPowerDbm); radioStart(); printConfig(); }
       } else if (serialLine == "RADIO FORMAT COMPACT" || serialLine == "RADIO FORMAT FULL") {
         e22Compact = (serialLine == "RADIO FORMAT COMPACT");
@@ -716,12 +800,7 @@ void runRadioSweep() {
   Serial.println("=== radio sweep starting - Pi should be listening now ===");
   for (unsigned int i = 0; i < sizeof(sweepList) / sizeof(sweepList[0]); i++) {
     SweepCombo c = sweepList[i];
-    int16_t st = radio.begin(loraFreqMhz, c.bw, c.sf, c.cr);
-    if (st == RADIOLIB_ERR_NONE) {
-      int16_t pwrState = radio.setOutputPower(20);
-      Serial.print("  setOutputPower(20)=");
-      Serial.println(pwrState == RADIOLIB_ERR_NONE ? "OK" : String(pwrState));
-    }
+    int16_t st = radioBegin(loraFreqMhz, c.bw, c.sf, c.cr, RAW_SYNC_WORD, 20, 8);
     Serial.print("[");
     Serial.print(i);
     Serial.print("] sf=");
@@ -756,7 +835,7 @@ void runRadioListen() {
   Serial.println("=== radio listen starting - have the Pi transmit now ===");
   for (unsigned int i = 0; i < sizeof(sweepList) / sizeof(sweepList[0]); i++) {
     SweepCombo c = sweepList[i];
-    int16_t st = radio.begin(loraFreqMhz, c.bw, c.sf, c.cr);
+    int16_t st = radioBegin(loraFreqMhz, c.bw, c.sf, c.cr, RAW_SYNC_WORD, txPowerDbm, 8);
     Serial.print("[");
     Serial.print(i);
     Serial.print("] sf=");
@@ -808,6 +887,17 @@ void setup() {
 
   analogReadResolution(12); // ADC_MAX above assumes 12-bit (0-4095)
 
+#if defined(WATERSHED_BOARD_V4)
+  pinMode(PIN_VEXT, OUTPUT);              // Vext on: powers the onboard OLED
+  digitalWrite(PIN_VEXT, LOW);
+  pinMode(FEM_POWER, OUTPUT);             // LoRa front end: supply and enable
+  digitalWrite(FEM_POWER, HIGH);
+  pinMode(FEM_ENABLE, OUTPUT);
+  digitalWrite(FEM_ENABLE, HIGH);
+  delay(50);
+#endif
+  pinMode(PIN_PUMP, OUTPUT);              // pump switch box: always off until told
+  digitalWrite(PIN_PUMP, LOW);
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
   if (!display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR)) {
     Serial.println("OLED not found at 0x3C - check wiring/address (try 0x3D)");
@@ -826,9 +916,12 @@ void setup() {
   Serial.println(ds18b20.getDeviceCount());
 
   loraSPI.begin(LORA_SCK, LORA_MISO, LORA_MOSI, LORA_NSS);
+#if defined(WATERSHED_BOARD_V4)
+  radio.setRfSwitchTable(femPins, femTable);
+#endif
   radioStart();
   // announce ourselves so the Windows tool can identify the port after a reset
-  Serial.printf("@ID {\"fw\":\"watershed-node\",\"ver\":\"%s\",\"board\":\"heltec-v2\",\"node_id\":%u}\n",
+  Serial.printf("@ID {\"fw\":\"watershed-node\",\"ver\":\"%s\",\"board\":\"" BOARD_NAME "\",\"node_id\":%u}\n",
                 FW_VERSION, nodeId);
   printConfigJson();
 }

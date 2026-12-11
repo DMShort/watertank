@@ -37,6 +37,7 @@ permissions:
 
 env:
   FQBN: esp32:esp32:heltec_wifi_lora_32_V2
+  FQBN_V4: esp32:esp32:esp32s3:CDCOnBoot=cdc
   # Keep these the same as your Arduino IDE (Boards Manager / Library Manager)
   # so the release behaves exactly like your bench builds.
   ESP32_CORE: "3.3.13"
@@ -117,6 +118,13 @@ jobs:
         if: env.SKIP != '1'
         run: arduino-cli compile --fqbn "$FQBN" --output-dir build/fw --warnings default firmware/tank_node
 
+      # Heltec V4 (ESP32-S3 + SX1262): same sketch, its own pins
+      - name: Compile firmware (Heltec V4)
+        if: env.SKIP != '1'
+        run: |
+          arduino-cli compile --fqbn "$FQBN_V4" --build-property "compiler.cpp.extra_flags=-DWATERSHED_BOARD_V4" \
+            --output-dir build/fw4 --warnings default firmware/tank_node
+
       - name: Collect firmware parts
         if: env.SKIP != '1'
         run: |
@@ -127,6 +135,11 @@ jobs:
           BOOT_APP0=$(find ~/.arduino15/packages/esp32/hardware/esp32 -name boot_app0.bin | head -1)
           test -n "$BOOT_APP0"
           cp "$BOOT_APP0" dist/fw_boot_app0.bin
+          ls -la dist
+          cp build/fw4/tank_node.ino.bin            dist/fw4_app.bin
+          cp build/fw4/tank_node.ino.bootloader.bin dist/fw4_bootloader.bin
+          cp build/fw4/tank_node.ino.partitions.bin dist/fw4_partitions.bin
+          cp "$BOOT_APP0" dist/fw4_boot_app0.bin
           ls -la dist
 
       # ---------- Windows tool ----------

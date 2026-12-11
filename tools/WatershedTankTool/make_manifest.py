@@ -33,14 +33,28 @@ for off, name in [("0x1000", "fw_bootloader.bin"), ("0x8000", "fw_partitions.bin
     sha, size = info(name)
     parts.append({"offset": off, "file": name, "sha256": sha, "size": size})
 
+# the same four parts for each board; the ESP32-S3 (V4) bootloader sits at 0x0
+def fwset(prefix, board, chip, boot_off):
+    ps = []
+    for off, name in [(boot_off, prefix + "_bootloader.bin"), ("0x8000", prefix + "_partitions.bin"),
+                      ("0xe000", prefix + "_boot_app0.bin"), ("0x10000", prefix + "_app.bin")]:
+        sha, size = info(name)
+        ps.append({"offset": off, "file": name, "sha256": sha, "size": size})
+    return {"version": version, "board": board, "chip": chip, "parts": ps}
+
+boards = {"heltec-v2": fwset("fw", "heltec-v2", "esp32", "0x1000")}
+if os.path.exists(os.path.join(dist, "fw4_app.bin")):
+    boards["heltec-v4"] = fwset("fw4", "heltec-v4", "esp32s3", "0x0")
+
 m = {
     "version": version,
     "tag": tag,
     "notes": notes,
     "published": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "tool": asset("WatershedTankTool.exe", version),
+    "tool": asset("WatershedTankTool.exe", version) if os.path.exists(os.path.join(dist, "WatershedTankTool.exe")) else {},
     "esptool": asset("esptool.exe", os.environ.get("ESPTOOL_VERSION", "")),
     "firmware": {"version": version, "board": "heltec-v2", "chip": "esp32", "parts": parts},
+    "firmware_boards": boards,
 }
 json.dump(m, sys.stdout, indent=2)
 print()

@@ -45,6 +45,7 @@ type FlashJob struct {
 	Err     string   `json:"error,omitempty"`
 	Hint    string   `json:"hint,omitempty"`
 	Tail    []string `json:"tail"`
+	chip    string   // esptool --chip: "esp32" (V2), "esp32s3" (V4) or "auto"
 	mu      sync.Mutex
 }
 
@@ -128,36 +129,41 @@ func (a *App) flashRelease(requestedPort string, allowOtherBoard bool) error {
 			return err
 		}
 	}
-	if len(m.Firmware.Parts) == 0 {
-		return fmt.Errorf("release %s has no firmware", m.Tag)
-	}
 	a.mu.Lock()
 	var board string
 	if a.ident != nil {
 		board, _ = a.ident["board"].(string)
 	}
 	a.mu.Unlock()
-	if board != "" && m.Firmware.Board != "" && board != m.Firmware.Board && !allowOtherBoard {
-		return fmt.Errorf("this node is a %s but the firmware is for %s", board, m.Firmware.Board)
-	}
 	port, err := a.flashPort(requestedPort)
 	if err != nil {
 		return err
 	}
-	j, err := a.beginFlash(port, "firmware "+m.Firmware.Version)
+	if board == "" {
+		board = boardFromPort(port) // a new board that doesn't answer yet
+	}
+	fw := m.fwFor(board)
+	if fw == nil && allowOtherBoard {
+		fw = &m.Firmware
+	}
+	if fw == nil || len(fw.Parts) == 0 {
+		return fmt.Errorf("release %s has no firmware for this board (%s)", m.Tag, board)
+	}
+	j, err := a.beginFlash(port, "firmware "+fw.Version)
 	if err != nil {
 		return err
 	}
+	j.chip = fw.Chip
 	go func() {
 		fail := func(err error) { a.endFlash(j, err) }
-		j.setStage("Downloading firmware " + m.Firmware.Version + "…")
+		j.setStage("Downloading firmware " + fw.Version + "…")
 		esptool, err := a.findEsptool()
 		if err != nil {
 			fail(err)
 			return
 		}
 		var parts []flashPart
-		for _, p := range m.Firmware.Parts {
+		for _, p := range fw.Parts {
 			path, err := a.upd.Fetch(p.File, p.SHA256)
 			if err != nil {
 				fail(err)
@@ -178,6 +184,31 @@ func (a *App) flashRelease(requestedPort string, allowOtherBoard bool) error {
 		a.runFlash(j, esptool, parts)
 	}()
 	return nil
+}
+
+// which board a port is, before it has said who it is: the V4 (ESP32-S3)
+// talks over the chip's own USB (Espressif's vendor ID), the V2 through a CP210x
+func boardFromPort(port string) string {
+	for _, p := range listPorts() {
+		if p.Name == port {
+			if p.VID == "303A" {
+				return "heltec-v4"
+			}
+			return "heltec-v2"
+		}
+	}
+	return ""
+}
+
+// esptool chip name for a board
+func chipFor(board string) string {
+	switch board {
+	case "heltec-v4":
+		return "esp32s3"
+	case "heltec-v2":
+		return "esp32"
+	}
+	return "auto"
 }
 
 // flash a test build app image
@@ -201,10 +232,20 @@ func (a *App) flashUpload(requestedPort, name string, data []byte) error {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return err
 	}
+	a.mu.Lock()
+	var board string
+	if a.ident != nil {
+		board, _ = a.ident["board"].(string)
+	}
+	a.mu.Unlock()
+	if board == "" {
+		board = boardFromPort(port)
+	}
 	j, err := a.beginFlash(port, "test build "+name)
 	if err != nil {
 		return err
 	}
+	j.chip = chipFor(board)
 	go func() {
 		esptool, err := a.findEsptool()
 		if err != nil {
@@ -247,7 +288,11 @@ func (a *App) runFlash(j *FlashJob, esptool string, parts []flashPart) {
 	}
 	var lastErr error
 	for attempt, baud := range []int{921600, 460800, 115200} {
-		args := []string{"--chip", "esp32", "--port", port, "--baud", strconv.Itoa(baud),
+		chip := j.chip
+		if chip == "" {
+			chip = "auto"
+		}
+		args := []string{"--chip", chip, "--port", port, "--baud", strconv.Itoa(baud),
 			"--before", "default_reset", "--after", "hard_reset", "write_flash", "-z"}
 		for _, p := range parts {
 			args = append(args, fmt.Sprintf("0x%x", p.Offset), p.Path)

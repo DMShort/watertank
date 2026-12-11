@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,9 @@ import (
 var (
 	appVersion = "dev" // set by the release build: -X main.appVersion=0.4.0
 	updateRepo = ""    // set by the release build: -X main.updateRepo=owner/name
+	// set for development builds (-X main.updateChannel=v4-dev): read that
+	// pre-release instead of the latest release, and never replace the tool
+	updateChannel = ""
 )
 
 type Asset struct {
@@ -54,12 +58,28 @@ type Manifest struct {
 	Published string `json:"published"`
 	Tool      Asset  `json:"tool"`
 	Esptool   Asset  `json:"esptool"`
-	Firmware  struct {
-		Version string   `json:"version"`
-		Board   string   `json:"board"`
-		Chip    string   `json:"chip"`
-		Parts   []FwPart `json:"parts"`
-	} `json:"firmware"`
+	// "firmware" is the Heltec V2 build (what older tools read);
+	// "firmware_boards" has a build for each board, keyed by its @ID board
+	Firmware FwSet            `json:"firmware"`
+	Boards   map[string]FwSet `json:"firmware_boards,omitempty"`
+}
+
+type FwSet struct {
+	Version string   `json:"version"`
+	Board   string   `json:"board"`
+	Chip    string   `json:"chip"`
+	Parts   []FwPart `json:"parts"`
+}
+
+// the firmware build for a board ("" = the default V2 build)
+func (m *Manifest) fwFor(board string) *FwSet {
+	if fw, ok := m.Boards[board]; ok && len(fw.Parts) > 0 {
+		return &fw
+	}
+	if board == "" || board == m.Firmware.Board {
+		return &m.Firmware
+	}
+	return nil
 }
 
 type Updater struct {
@@ -149,7 +169,11 @@ func (u *Updater) Check() (*Manifest, error) {
 }
 
 func (u *Updater) check() (*Manifest, map[string]string, error) {
-	resp, err := u.get(fmt.Sprintf("%s/repos/%s/releases/latest", u.apiBase, u.repo), "application/vnd.github+json")
+	url := fmt.Sprintf("%s/repos/%s/releases/latest", u.apiBase, u.repo)
+	if updateChannel != "" {
+		url = fmt.Sprintf("%s/repos/%s/releases/tags/%s", u.apiBase, u.repo, updateChannel)
+	}
+	resp, err := u.get(url, "application/vnd.github+json")
 	if err != nil {
 		return nil, nil, fmt.Errorf("can't reach GitHub (no internet?): %v", err)
 	}
@@ -333,6 +357,18 @@ func parseVer(s string) ([3]int, bool) {
 
 // ---------------- app side ----------------
 
+func boardList(m *Manifest) []string {
+	var b []string
+	for k := range m.Boards {
+		b = append(b, k)
+	}
+	if len(b) == 0 && m.Firmware.Board != "" {
+		b = append(b, m.Firmware.Board)
+	}
+	sort.Strings(b)
+	return b
+}
+
 func (a *App) updateState() map[string]any {
 	u := a.upd
 	u.mu.Lock()
@@ -344,8 +380,9 @@ func (a *App) updateState() map[string]any {
 	}
 	if m := u.latest; m != nil {
 		st["latest"] = map[string]any{"version": m.Version, "tag": m.Tag, "notes": m.Notes, "published": m.Published,
-			"tool_version": m.Tool.Version, "fw_version": m.Firmware.Version, "fw_board": m.Firmware.Board}
-		st["tool_update"] = runtime.GOOS == "windows" && m.Tool.File != "" && compareVersions(m.Tool.Version, appVersion) > 0
+			"tool_version": m.Tool.Version, "fw_version": m.Firmware.Version, "fw_board": m.Firmware.Board,
+			"fw_boards": boardList(m)}
+		st["tool_update"] = runtime.GOOS == "windows" && updateChannel == "" && m.Tool.File != "" && compareVersions(m.Tool.Version, appVersion) > 0
 	}
 	return st
 }
@@ -372,7 +409,7 @@ func (a *App) checkUpdates(auto bool) {
 	}
 	a.sysLine("latest release %s (tool %s, firmware %s); this tool is %s", m.Tag, m.Tool.Version, m.Firmware.Version, appVersion)
 	// the Windows exe replaces itself; on the Pi the base station's updater installs the tool
-	if auto && a.upd.autoTool && runtime.GOOS == "windows" && compareVersions(m.Tool.Version, appVersion) > 0 {
+	if auto && a.upd.autoTool && runtime.GOOS == "windows" && updateChannel == "" && compareVersions(m.Tool.Version, appVersion) > 0 {
 		a.mu.Lock()
 		busy := (a.test != nil && !a.test.Done) || (a.flash != nil && a.flash.Running)
 		a.mu.Unlock()
