@@ -53,7 +53,9 @@
 #define PIN_DS18B20   4
 #define PIN_TRIG      25
 #define PIN_ECHO      32
-#define PIN_VBAT      34
+// battery sense on GPIO36 (ADC1, input only). Not GPIO34: on the Heltec V2
+// that pin is wired to the SX1276's DIO line, which upsets the reading.
+#define PIN_VBAT      36
 
 // ---- OLED ----
 #define OLED_WIDTH    128
