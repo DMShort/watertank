@@ -5,13 +5,16 @@ through a raw-HTML previewer). Pins match the current firmware.
 
 ## Wiring
 
-| Board | File | What it covers |
-| --- | --- | --- |
-| Heltec V2 | [tank_node_wiring_v2_basic.html](tank_node_wiring_v2_basic.html) | Sensors + Li-ion battery, the original build |
-| Heltec V2 | [tank_node_wiring_v2_usb.html](tank_node_wiring_v2_usb.html) | Sensors, powered from USB |
-| Heltec V2 | [tank_node_wiring_v2_12v.html](tank_node_wiring_v2_12v.html) | 12 V battery through the weatherproof plug, buck, battery sense |
-| Heltec V2 | [tank_node_wiring_v2_full.html](tank_node_wiring_v2_full.html) | **Complete:** 12 V, sensors, pump switch box, flow meter, plugs, enclosure glands |
-| Heltec V4 | [tank_node_wiring_v4.html](tank_node_wiring_v4.html) | **Complete:** the same on the V4 (SS34 feed, onboard OLED, new pins) |
+| Board | File |
+| --- | --- |
+| Heltec V2 | [tank_node_wiring_v2_full.html](tank_node_wiring_v2_full.html) |
+| Heltec V4 | [tank_node_wiring_v4.html](tank_node_wiring_v4.html) |
+
+Each is the complete module: 12 V battery through the weatherproof plug,
+fuse, buck and battery sense, the JSN-SR04T and DS18B20, the pump switch
+box, the flow meter, every plug, and which enclosure gland each cable uses.
+For a bench test on USB, skip the 12 V side and power the Heltec from its
+USB socket; the sensor wiring is the same.
 
 ## Parts and enclosure
 
