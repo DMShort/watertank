@@ -156,6 +156,27 @@ uint8_t loraSf;
 float loraBw;
 uint8_t loraCr;
 
+// packet format v2 (15 bytes, little-endian, packed):
+//   node_id(u8) msg_type(u8) level_pct(u8) temp_c_x10(i16) batt_mv(u16)
+//   seq(u16) level_mm(u16) volume_l(u32)
+// msg_type 0x02 marks this layout (v1 was 0x01, 9 bytes, no height/volume).
+// sentinels: level_pct=255 / level_mm=0xFFFF / volume_l=0xFFFFFFFF = no echo,
+//            temp_c_x10=-32768 = no temperature sensor
+#define MSG_TYPE_READING_V2 0x02
+uint16_t txSeq = 0;
+
+#pragma pack(push, 1)
+struct TankPacket {
+  uint8_t  nodeId;
+  uint8_t  msgType;
+  uint8_t  levelPct;
+  int16_t  tempCx10;
+  uint16_t battMv;
+  uint16_t seq;
+  uint16_t levelMm;
+  uint32_t volumeL;
+};
+
 // chip power for a wanted output power (the V4's amplifier adds gain)
 int8_t chipPower(int8_t outDbm) {
 #if defined(WATERSHED_BOARD_V4)
@@ -177,26 +198,6 @@ int16_t radioBegin(float freq, float bw, uint8_t sf, uint8_t cr, uint8_t sync, i
 #endif
 }
 
-// packet format v2 (15 bytes, little-endian, packed):
-//   node_id(u8) msg_type(u8) level_pct(u8) temp_c_x10(i16) batt_mv(u16)
-//   seq(u16) level_mm(u16) volume_l(u32)
-// msg_type 0x02 marks this layout (v1 was 0x01, 9 bytes, no height/volume).
-// sentinels: level_pct=255 / level_mm=0xFFFF / volume_l=0xFFFFFFFF = no echo,
-//            temp_c_x10=-32768 = no temperature sensor
-#define MSG_TYPE_READING_V2 0x02
-uint16_t txSeq = 0;
-
-#pragma pack(push, 1)
-struct TankPacket {
-  uint8_t  nodeId;
-  uint8_t  msgType;
-  uint8_t  levelPct;
-  int16_t  tempCx10;
-  uint16_t battMv;
-  uint16_t seq;
-  uint16_t levelMm;
-  uint32_t volumeL;
-};
 #pragma pack(pop)
 static_assert(sizeof(TankPacket) == 15, "TankPacket must be 15 bytes");
 
