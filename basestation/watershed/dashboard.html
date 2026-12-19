@@ -77,7 +77,10 @@
   body.kiosk .big{font-size:64px}
   body.kiosk .tank{grid-template-columns:150px 1fr}
   body.kiosk .tanks{grid-template-columns:repeat(auto-fill,minmax(400px,1fr))}
-  body.kiosk .edit, body.kiosk .events-panel, body.kiosk .row2, body.kiosk .toolbtn, body.kiosk .updpill button{display:none}
+  body.kiosk .edit, body.kiosk .events-panel, body.kiosk .row2, body.kiosk .toolbtn{display:none}
+  /* the update button stays on the Pi screen, sized for a finger */
+  body.kiosk .updpill{font-size:15px;padding:6px 8px 6px 16px}
+  body.kiosk .updpill button{padding:10px 20px;font-size:15px;min-height:44px}
   /* the Pi's screen shows everything at once: no page scrolling */
   body.kiosk{height:100vh;overflow:hidden;display:flex;flex-direction:column}
   body.kiosk main{flex:1;min-height:0;max-width:none;width:100%;padding:16px 22px 10px;gap:14px}
