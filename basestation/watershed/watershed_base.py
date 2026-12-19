@@ -111,6 +111,7 @@ def save_config(cfg):
     DATA.mkdir(parents=True, exist_ok=True)
     tmp = CONFIG_PATH.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, indent=2))
+    tmp.chmod(0o600)          # holds the online-access key
     tmp.replace(CONFIG_PATH)
 
 
@@ -396,6 +397,92 @@ def history(node, hours):
     return [dict(r) for r in rows[::step]]
 
 
+def state_payload(cfg, hat):
+    return {
+        "version": VERSION, "build": BUILD, "update": update_info(), "tool": TOOL.exists(),
+        "latest": LATEST, "update_requested": UPDATE_REQUEST.exists(),
+        "now": time.time(), "nodes": node_state(cfg),
+        "hat": hat.status(), "stats": STATS,
+        "cloud_link": {k: CLOUD[k] for k in ("url", "last_ok", "error")},
+        "events": [{"ts": t, "msg": m} for t, m in EVENTS[-40:]],
+    }
+
+
+# ---------------------------------------------------------------- online access
+# Pushes the dashboard to the Watershed Worker on Cloudflare (cloud/worker.js),
+# which serves it behind an email login. Set up with cloud_link.sh, which puts
+# cloud_url and cloud_key in config.json. Buttons pressed online come back as
+# commands in the reply and are run against this Pi's own local API.
+CLOUD = {"url": "", "last_ok": None, "error": ""}
+CLOUD_EVERY = 30          # seconds between check-ins
+HISTORY_EVERY = 600       # chart data at least this often (and when someone is looking)
+
+
+def cloud_link(cfg, hat):
+    import base64
+    import urllib.error
+    import urllib.request
+    sent_build, last_hist, want_page, want_hist = None, 0.0, True, True
+    while True:
+        url, key = (cfg.get("cloud_url") or "").rstrip("/"), cfg.get("cloud_key") or ""
+        CLOUD["url"] = url
+        if not url or not key:
+            time.sleep(CLOUD_EVERY)
+            continue
+        delay = CLOUD_EVERY
+        try:
+            body = {"state": state_payload(cfg, hat)}
+            if want_page or sent_build != BUILD:
+                body["page"] = (HERE / "dashboard.html").read_text()
+                body["icon"] = base64.b64encode((HERE / "watershed.png").read_bytes()).decode()
+            if want_hist or time.time() - last_hist > HISTORY_EVERY:
+                body["history"] = {str(n["node"]): {str(h): history(n["node"], h) for h in (24, 168, 720)}
+                                   for n in body["state"]["nodes"]}
+            req = urllib.request.Request(url + "/push", data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json",
+                                                  "Authorization": "Bearer " + key,
+                                                  "User-Agent": "watershed-base/" + VERSION})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                reply = json.loads(r.read())
+            if "page" in body:
+                sent_build = BUILD
+            if "history" in body:
+                last_hist = time.time()
+            want_page, want_hist = bool(reply.get("send_page")), bool(reply.get("send_history"))
+            if CLOUD["error"] or CLOUD["last_ok"] is None:
+                log(f"online access: connected to {url}")
+            CLOUD.update(last_ok=time.time(), error="")
+            for c in reply.get("commands") or []:
+                run_local(cfg, c)
+                delay = 3              # show the result online quickly
+        except Exception as e:
+            msg = str(getattr(e, "reason", None) or e)[:160]
+            if isinstance(e, urllib.error.HTTPError) and e.code == 401:
+                msg = "the cloud key doesn't match (run cloud_link.sh again)"
+            if msg != CLOUD["error"]:
+                log(f"online access: {msg}")
+            CLOUD["error"] = msg
+            delay = 60
+        time.sleep(delay)
+
+
+def run_local(cfg, c):
+    """carry out a button pressed on the online dashboard, through this Pi's own API"""
+    import urllib.request
+    path = str(c.get("path", ""))
+    if not path.startswith("/api/"):
+        return
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{int(cfg['http_port'])}{path}",
+                                     data=json.dumps(c.get("body") or {}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20):
+            pass
+        log(f"online: {path} by {c.get('who') or 'someone'}")
+    except Exception as e:
+        log(f"online: {path} failed ({e})")
+
+
 class Web(BaseHTTPRequestHandler):
     server_version = "Watershed/" + VERSION
 
@@ -421,13 +508,7 @@ class Web(BaseHTTPRequestHandler):
         if u.path in ("/icon.png", "/favicon.ico"):
             return self.send(200, (HERE / "watershed.png").read_bytes(), "image/png")
         if u.path == "/api/state":
-            return self.send(200, {
-                "version": VERSION, "build": BUILD, "update": update_info(), "tool": TOOL.exists(),
-                "latest": LATEST, "update_requested": UPDATE_REQUEST.exists(),
-                "now": time.time(), "nodes": node_state(cfg),
-                "hat": hat.status(), "stats": STATS,
-                "events": [{"ts": t, "msg": m} for t, m in EVENTS[-40:]],
-            })
+            return self.send(200, state_payload(cfg, hat))
         if u.path == "/api/history":
             try:
                 node = int(q.get("node", ["1"])[0])
@@ -484,6 +565,7 @@ def main():
     hat.configure()
     threading.Thread(target=receiver, args=(hat, cfg), daemon=True).start()
     threading.Thread(target=release_checker, daemon=True).start()
+    threading.Thread(target=cloud_link, args=(cfg, hat), daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", int(cfg["http_port"])), Web)
     srv.cfg, srv.hat = cfg, hat
     # SystemExit unwinds serve_forever cleanly (calling srv.shutdown() from this

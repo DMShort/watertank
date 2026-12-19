@@ -76,3 +76,9 @@ Tailscale is a free private network: only phones and PCs signed in to your accou
 3. Open **http://watershed:8080** on the phone, then add it to the home screen.
 
 You can also keep the Pi in your own account and use **Share** in the Tailscale admin page to give Dad's account access to just the Pi.
+
+## Online dashboard (no app needed)
+
+The Pi can also send its dashboard to Cloudflare, where family members open it
+in any browser and sign in with an emailed code: see [../../cloud/README.md](../../cloud/README.md).
+Link the Pi once with `sudo bash /opt/watershed/cloud_link.sh <address> <key>`.

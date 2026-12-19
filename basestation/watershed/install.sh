@@ -26,7 +26,7 @@ if [ "$SRC" != /opt/watershed ]; then
   cp -a "$SRC"/. /opt/watershed/
   rm -rf /opt/watershed/__pycache__
 fi
-chmod 755 /opt/watershed/watershed-app /opt/watershed/watershed_update.py
+chmod 755 /opt/watershed/watershed-app /opt/watershed/watershed_update.py /opt/watershed/cloud_link.sh
 VERSION=$(cat /opt/watershed/VERSION 2>/dev/null || echo dev)
 install -d -m 755 -o "$USER_NAME" -g "$USER_NAME" /var/lib/watershed
 echo "installed Watershed $VERSION to /opt/watershed, data in /var/lib/watershed"

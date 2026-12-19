@@ -107,6 +107,7 @@
   <span class="ver" id="ver"></span>
   <span class="sp"></span>
   <span class="pill"><span class="dot" id="hatDot"></span><span id="hatText">Base station starting…</span></span>
+  <span class="pill" id="cloudPill" hidden></span>
   <span class="updpill" id="updPill" hidden></span>
   <a class="toolbtn" id="toolBtn" href="http://localhost:47615/" target="_blank" hidden>Tank Tool</a>
   <span class="clock" id="clock"></span>
@@ -257,6 +258,9 @@ function render(){
     ["Latest on GitHub", !s.latest || !s.latest.tag ? (s.latest && s.latest.error ? "couldn't check" : "checking…")
       : esc(s.latest.tag) + (cmpVer(s.latest.tag, s.version) > 0 && /^\d/.test(s.version) ? ` <b style="color:var(--accent)">new</b> <button class="edit" onclick="installUpdate()">Install now</button>` : " (you're up to date)")],
     ["Auto-update", !s.update ? "not set up" : esc(s.update.status || "—") + (s.update.last_check ? ` · checked ${ago(s.update.last_check)}` : "")],
+    ["Online access", !s.cloud_link || !s.cloud_link.url ? "not linked"
+      : `<a href="${esc(s.cloud_link.url)}" target="_blank" style="color:var(--accent)">${esc(s.cloud_link.url.replace(/^https?:\/\//, ""))}</a>`
+        + (s.cloud_link.error ? ` · <span style="color:var(--bad)">${esc(s.cloud_link.error)}</span>` : s.cloud_link.last_ok ? ` · sent ${ago(s.cloud_link.last_ok)}` : " · starting")],
   ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
   $("ver").textContent = verText(s);
   // newer release on GitHub?
@@ -272,6 +276,14 @@ function render(){
     pill.hidden = false;
     pill.textContent = `Sensor firmware ${lt} available: install it with the Tank Tool`;
   } else pill.hidden = true;
+  // viewing through the cloud: how fresh is the Pi's last check-in?
+  const cp = $("cloudPill");
+  if (s.cloud){
+    const age = s.now - s.cloud.pushed, late = age > 180;
+    cp.hidden = false;
+    cp.innerHTML = `<span class="dot ${late ? "bad" : "ok"}"></span>` + (late ? `Base station last checked in ${ago(s.cloud.pushed)}` : "Online view")
+      + (s.cloud.pending ? ` · ${s.cloud.pending} change${s.cloud.pending > 1 ? "s" : ""} on the way to the Pi` : "");
+  }
   $("kfoot").innerHTML = `<span>Last packet <b>${ago(s.stats.last_rx)}</b></span>`
     + `<span>Packets <b>${fmt(s.stats.packets)}</b></span>`
     + `<span>${hat.ok ? "LoRa " + fmt(hat.freq_mhz, 3) + " MHz" : "LoRa HAT: " + esc(hat.error || "not set up")}</span>`
@@ -287,7 +299,7 @@ async function refresh(){
     window.buildSeen = window.buildSeen || state.build;
     render(); loadChart();
   }
-  catch(e){ $("hatDot").className = "dot bad"; $("hatText").textContent = "Can't reach the base station service"; }
+  catch(e){ $("hatDot").className = "dot bad"; $("hatText").textContent = state && state.cloud ? "Signed out or offline: reload the page" : "Can't reach the base station service"; }
 }
 let chartBusy = false;
 async function loadChart(){
@@ -375,7 +387,9 @@ $("dSave").onclick = async () => {
   const body = {name: $("dName").value, low_pct: $("dLow").value || 0, capacity_l: $("dCap").value || 0};
   const r = await fetch(`/api/node/${editing}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   if (!r.ok){ alert((await r.json()).error || "Couldn't save"); return; }
-  $("dlg").close(); refresh();
+  $("dlg").close();
+  if ((await r.clone().json().catch(() => ({}))).queued) alert("Sent to the base station. It shows here within a minute.");
+  refresh();
 };
 async function installUpdate(){
   if (!confirm(`Install ${latestTag()} now? The dashboard restarts and reloads by itself in a minute or two.`)) return;
