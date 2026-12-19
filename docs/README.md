@@ -18,11 +18,12 @@ USB socket; the sensor wiring is the same.
 
 ## Parts and enclosure
 
-- [buy_lists.md](buy_lists.md): pump parts, complete modules and printed-enclosure extras
+- [Watershed_buy_list.xlsx](Watershed_buy_list.xlsx) (Excel, with price columns and totals) and [buy_lists.md](buy_lists.md): pump parts, complete modules and printed-enclosure extras
   (live copy with prices: the "Watershed buy list" Claude Sheet).
 - [../enclosure](../enclosure): 3D-printable tank module box and pump switch box.
   `watershed_enclosure.scad` is the OpenSCAD source (all sizes at the top);
-  the STLs are ready to print (PETG/ASA, 4 walls, lids face-down).
+  the STLs are ready to print (PETG/ASA, 4 walls, lids face-down);
+  `watershed_enclosure_3d.html` is a 3D viewer (open it in a browser).
 
 ## Pi base station
 
